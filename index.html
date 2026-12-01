@@ -248,10 +248,18 @@ function pantallaIngreso(){
     '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-weight:normal;cursor:pointer"><input id="recordar" type="checkbox" style="width:auto;margin:0"> Recordarme en esta PC (no pide clave por 30 días)</label>'+
     '<div class="dato" style="color:var(--gris);font-size:.85em">No lo tildes en una PC o celular compartido. Para que deje de recordarte, tocá "Salir".</div>'+
     '<div class="acciones"><button class="prim" onclick="ingresar()">Ingresar</button></div></div>';
-  llamar('listarUsuarios').then(function(us){
+  // La lista de usuarios se muestra al instante con la última guardada en este equipo y se actualiza por detrás
+  var ponerUsuarios = function(us){
+    if (!$('usr')) return;
     S.usuarios = us; pintarUsuarios();
-    try { var u = localStorage.getItem('cds_usr'); if (u && us.some(function(x){ return x.id===u; })) $('usr').value = u; } catch(e){}
-  });
+    try { var u = localStorage.getItem('cds_usr'); if (u && !$('usr').value && us.some(function(x){ return x.id===u; })) $('usr').value = u; } catch(e){}
+  };
+  var guardada = null; try { guardada = JSON.parse(localStorage.getItem('cds_usuarios') || 'null'); } catch(e){}
+  if (guardada && guardada.length) ponerUsuarios(guardada);
+  (guardada ? llamarSilencioso('listarUsuarios') : llamar('listarUsuarios')).then(function(us){
+    try { localStorage.setItem('cds_usuarios', JSON.stringify(us)); } catch(e){}
+    ponerUsuarios(us);
+  }).catch(function(){});
 }
 function pintarUsuarios(){
   var q = ($('bus').value||'').toLowerCase().trim(), prev = $('usr').value;
@@ -263,11 +271,12 @@ function pintarUsuarios(){
 function ingresar(){
   var id=$('usr').value, cl=$('clave').value;
   if(!id || !cl){ aviso('Elegí tu nombre y poné la clave.','err'); return; }
-  llamar('ingresar', id, cl).then(function(s){
+  llamar('ingresar', id, cl, true).then(function(s){
+    var ini = s.ini; delete s.ini;
     S.token = s.token; S.usuario = s;
     try { localStorage.setItem('cds_usr', id); } catch(e){}
     if ($('recordar') && $('recordar').checked) llamarSilencioso('crearRecordar', s.token).then(function(llave){ try { localStorage.setItem('cds_rec', llave); } catch(e){} }).catch(function(){});
-    inicio();
+    inicio(ini);
   });
 }
 function llaveRecordada(){ try { return localStorage.getItem('cds_rec') || ''; } catch(e){ return ''; } }
@@ -276,18 +285,19 @@ function arrancar(){
   var llave = llaveRecordada();
   if (!llave){ pantallaIngreso(); return; }
   $('app').innerHTML = '<div class="tarjeta"><div class="dato">Ingresando…</div></div>';
-  llamarSilencioso('entrarRecordado', llave).then(function(s){
+  llamarSilencioso('entrarRecordado', llave, true).then(function(s){
     if (!s){ try { localStorage.removeItem('cds_rec'); } catch(e){} pantallaIngreso(); return; }
-    S.token = s.token; S.usuario = s; inicio();
+    var ini = s.ini; delete s.ini;
+    S.token = s.token; S.usuario = s; inicio(ini);
   }).catch(function(){ pantallaIngreso(); });
 }
 function salir(){ var ll=llaveRecordada(); if (ll){ try { localStorage.removeItem('cds_rec'); } catch(e){} llamarSilencioso('olvidarRecordado', ll).catch(function(){}); } cerrarSesion(); }
 function cerrarSesion(reentrar){ S.token=null; S.usuario=null; if (_adm.t){ clearInterval(_adm.t); _adm.t=null; } var b=document.getElementById('novedades'); if (b) b.remove(); if (reentrar) arrancar(); else pantallaIngreso(); }
 
 /* ---------- Inicio ---------- */
-function inicio(){
+function inicio(ini){
   vigilarAdmin();
-  llamar('datosIniciales', S.token).then(function(d){
+  (ini ? Promise.resolve(ini) : llamar('datosIniciales', S.token)).then(function(d){
     S.equipos=d.equipos; S.tecnicos=d.tecnicos; S.ots=d.ots; S.checklists=d.checklists; S.plantillas=d.plantillas||null; S.medioDia=d.medioDia||[]; S.pedidos=d.pedidos||[];
     $('btnSalir').classList.remove('oculto');
     $('quien').textContent = S.usuario.nombre + ' · ' + S.usuario.rol;
