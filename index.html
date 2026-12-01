@@ -57,6 +57,12 @@
   .acciones{display:grid;gap:10px;margin-top:18px}
   .vacio{color:var(--gris);text-align:center;padding:24px 0}
   .dato{font-size:14px;margin:2px 0}
+  .mbloque{margin-bottom:14px} .mtit{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:15px}
+  .mcont{font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px} .mcont.bien{background:#E3F1E8;color:var(--verde)} .mcont.mal{background:#FBE3E1;color:var(--rojo)}
+  .mbar{height:8px;background:#EEF1F4;border-radius:99px;margin:6px 0 8px;overflow:hidden} .mbar span{display:block;height:100%;background:var(--verde);border-radius:99px}
+  .mlab{font-size:12px;font-weight:700;color:var(--gris);margin:6px 0 4px} .mchips{display:flex;flex-wrap:wrap;gap:6px}
+  .mchip{font-size:12px;border-radius:8px;padding:3px 8px;border:1px solid #D5DCE3;background:#fff} .mchip.falta{background:#FBE3E1;border-color:#F1B8B2;color:var(--rojo)}
+  .mchip.hecho{background:#E3F1E8;border-color:#B9DCC6;color:var(--verde);cursor:pointer} .mchip.det{background:#F2F4F7;color:var(--gris)}
   .selp-chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
   .selp-chip{display:inline-flex;align-items:center;gap:6px;background:#E6F0F8;color:var(--azul);border-radius:999px;padding:6px 6px 6px 12px;font-size:14px;font-weight:600}
   .selp-chip button{border:0;background:#fff;color:var(--azul);border-radius:999px;width:26px!important;min-width:0!important;height:26px!important;min-height:0!important;padding:0!important;font-size:14px;line-height:26px;cursor:pointer;margin:0!important;flex:none;box-shadow:none}
@@ -975,6 +981,23 @@ function apiladas(serie){
     '<div style="overflow-x:auto"><table class="tabla" style="margin-top:10px"><tr><th>Mes</th>'+SERIES.map(function(s){ return '<th class="num">'+(s[0]==='tarea'?'Tareas':s[1])+'</th>'; }).join('')+'<th class="num">Total</th></tr>'+
     serie.map(function(m,i){ return '<tr><td>'+esc(m.mes)+'</td>'+SERIES.map(function(s){ return '<td class="num">'+m[s[0]]+'</td>'; }).join('')+'<td class="num"><b>'+tot[i]+'</b></td></tr>'; }).join('')+'</table></div>';
 }
+/* Checklists de Mantenimiento del día: qué se hizo y qué falta (arranque y medio día). */
+function htmlMantBloque(tit, l, c, vacio){
+  var hechos = l.filter(function(x){ return x.hecho; }), falta = l.filter(function(x){ return !x.hecho && !x.detenido; }), det = l.filter(function(x){ return !x.hecho && x.detenido; });
+  var chip = function(x, cls, extra){ return '<span class="mchip '+cls+'"'+(x.hecho&&x.hecho.numero?' role="button" onclick="verCl(\''+esc(x.hecho.numero)+'\')"':'')+' title="'+esc(x.nombre)+'"><b>'+esc(x.codigo)+'</b>'+(extra?' · '+esc(extra):'')+'</span>'; };
+  return '<div class="mbloque"><div class="mtit"><b>'+tit+'</b><span class="mcont '+(c.pendientes?'mal':'bien')+'">'+c.hechos+' de '+c.total+' hechos</span></div>'+
+    (!l.length ? '<div class="dato" style="color:var(--gris)">'+vacio+'</div>' :
+      '<div class="mbar"><span style="width:'+(c.total?Math.round(c.hechos/c.total*100):0)+'%"></span></div>'+
+      (falta.length?'<div class="mlab">❌ Falta hacer ('+falta.length+')</div><div class="mchips">'+falta.map(function(x){ return chip(x,'falta',''); }).join('')+'</div>':'<div class="mlab" style="color:var(--verde)">✅ No falta ninguno</div>')+
+      (det.length?'<div class="mlab">⛔ Detenidos, no se esperan ('+det.length+')</div><div class="mchips">'+det.map(function(x){ return chip(x,'det',x.estado); }).join('')+'</div>':'')+
+      (hechos.length?'<div class="mlab">✅ Hechos ('+hechos.length+')</div><div class="mchips">'+hechos.map(function(x){ return chip(x,'hecho',[x.hecho.hora,(x.hecho.quien||'').split(' ')[0]].filter(Boolean).join(' ')); }).join('')+'</div>':''))+'</div>';
+}
+function htmlMant(m){
+  if (!m) return '';
+  return htmlMantBloque('🔑 Arranque', m.arranque, m.cArr, 'Todavía no hay equipos con checklist de arranque para controlar.')+
+    htmlMantBloque('☀ Medio día', m.medioDia, m.cMd, 'No hay equipos planificados para el medio día de este día. Se cargan en Checklists › Planificación medio día.')+
+    '<div class="dato" style="color:var(--gris);font-size:12px;margin-top:6px">'+(m.origenArranque==='lista'?'Arranque: equipos de la lista ARRANQUE_EQUIPOS (Parámetros).':'Arranque: equipos que tuvieron checklist de arranque en las últimas dos semanas. Para fijar la lista, completá ARRANQUE_EQUIPOS en Parámetros.')+' Tocá un equipo hecho para ver su checklist.</div>';
+}
 function tResumen(){
   if (!T.mes) T.mes = ahora().slice(0,7);
   llamar('tablero', S.token, T.mes).then(function(d){
@@ -992,14 +1015,17 @@ function tResumen(){
       '<div class="barra"><div><label for="tmes">Mes</label><input id="tmes" type="month" value="'+esc(T.mes)+'" onchange="T.mes=this.value;tResumen()"></div>'+
       '<button class="sec chico" onclick="tResumen()">Actualizar</button><span class="dato" style="color:var(--gris)">Actualizado '+esc(d.actualizado)+'</span></div>'+
       '<div class="kpis">'+kp(k.abiertas,'OT abiertas (hoy)',0,'abiertas')+kp(k.enCurso,'OT en curso (hoy)',0,'encurso')+kp(k.detenidos,'Equipos detenidos (hoy)',k.detenidos>0,'detenidos')+
-      kp(k.checklistsHoy+' / '+k.equiposConChecklist,'Checklists hechos hoy',0,'checklists')+kp(k.noHabilitadosHoy,'No habilitados hoy',k.noHabilitadosHoy>0,'nohab')+
+      kp(k.checklistsHoy+' / '+k.equiposConChecklist,'Checklists de operarios hoy',0,'checklists')+
+      kp(d.mant.cArr.hechos+' / '+d.mant.cArr.total,'Checklists de arranque hoy',d.mant.cArr.pendientes>0&&new Date().getHours()>=10,'mant')+
+      kp(d.mant.cMd.hechos+' / '+d.mant.cMd.total,'Checklists de medio día hoy',d.mant.cMd.pendientes>0&&new Date().getHours()>=15,'mant')+kp(k.noHabilitadosHoy,'No habilitados hoy',k.noHabilitadosHoy>0,'nohab')+
       kp(k.abiertasMes,'OT abiertas en el mes',0,'abiertasMes')+kp(k.cerradasMes,'OT cerradas en el mes',0,'cerradasMes')+kp(fmtN(k.hhMes),'Horas hombre del mes',0,'hh')+
       kp(fmtN(k.horasParadaMes),'Horas de parada del mes',0,'parada')+kp(k.tareasMes,'Tareas spot del mes',0,'tareas')+
       kp(k.prevVencidos,'Services vencidos (hoy)',k.prevVencidos>0,'prevVenc')+kp(k.prevProximos,'Services próximos (hoy)',0,'prevProx')+
       kp(fmtN(k.litrosMes),'Litros de combustible del mes',0,'litros')+'</div>'+
       '<div class="paneles">'+
       p('Equipos detenidos','ahora',det)+
-      p('Checklists de hoy','',cl)+
+      p('Checklists de Mantenimiento','hoy',htmlMant(d.mant))+
+      p('Checklists de operarios','hoy',cl)+
       p('Órdenes de trabajo por mes','últimos 6 meses',apiladas(d.serie))+
       p('Horas hombre por persona','mes',barras(d.hhPersona,'h','Todavía no hay horas cargadas en OT del mes.')+(k.hhTareas?'<div class="dato" style="color:var(--gris);margin-top:6px">+ '+fmtN(k.hhTareas)+' h en tareas excepcionales</div>':''))+
       p('Horas de parada por equipo','mes',barras(d.paradaEquipo,'h','Sin paradas en el mes.'))+
@@ -1023,6 +1049,7 @@ function irKPI(k){
   if (k==='prevVenc' || k==='prevProx'){ P.sv='estado'; P.f={ q:'', estado:(k==='prevVenc'?'Vencido':'Próximo'), plan:'' }; P.items=null; tablero('plan'); return; }
   if (k==='litros'){ C2.tipo='mes'; C2.ref=m; C2.d=null; tablero('consumos'); return; }
   if (k==='detenidos'){ T.fe={ tipo:'', estado:'__det', q:'' }; T.eq=null; tablero('bienes'); return; }
+  if (k==='mant'){ T.cv='registros'; T.cf={ dia:hoy, resultado:'', q:'' }; T.cl=null; tablero('checklist'); return; }
   if (k==='checklists' || k==='nohab'){ T.cv='registros'; T.cf={ dia:hoy, resultado:(k==='nohab'?'No habilitado':''), q:'' }; T.cl=null; tablero('checklist'); }
 }
 
@@ -1365,8 +1392,9 @@ function tRegistros(){
       '<div style="flex:1;min-width:200px"><label for="cq">Buscar</label><input id="cq" placeholder="Equipo, operador, falla" value="'+esc(c.q)+'"></div>'+
       '<button class="sec chico" onclick="T.cl=null;tRegistros()">Actualizar</button></div>'+
       '<div class="paneles" style="grid-template-columns:minmax(0,2.2fr) minmax(260px,1fr)"><div><div id="clres" class="dato" style="color:var(--gris);margin-bottom:6px"></div><div class="scroll" id="cltabla"></div></div>'+
-      '<div class="panel"><h4>Sin checklist este día <span class="sub">· '+d.faltan.length+' de '+(d.faltan.length+d.hechos)+' equipos</span></h4>'+
-      (d.faltan.length ? '<div class="chips">'+d.faltan.map(function(x){ return '<span title="'+esc(x.nombre)+'">'+esc(x.codigo)+'</span>'; }).join('')+'</div>' : '<div class="dato">Todos los equipos tienen su checklist.</div>')+'</div></div>';
+      '<div style="display:grid;gap:12px;align-content:start"><div class="panel"><h4>Mantenimiento <span class="sub">· arranque y medio día</span></h4>'+htmlMant(d.mant)+'</div>'+
+      '<div class="panel"><h4>Operarios sin checklist este día <span class="sub">· '+d.faltan.length+' de '+(d.faltan.length+d.hechos)+' equipos</span></h4>'+
+      (d.faltan.length ? '<div class="chips">'+d.faltan.map(function(x){ return '<span title="'+esc(x.nombre)+'">'+esc(x.codigo)+'</span>'; }).join('')+'</div>' : '<div class="dato">Todos los equipos tienen su checklist.</div>')+'</div></div></div>';
     $('cres').onchange = filtrarCl; $('cq').oninput = filtrarCl;
     filtrarCl();
   });
@@ -1388,7 +1416,8 @@ function filtrarCl(){
     }).join('') || '<tr><td colspan="7" class="vacio">No hay checklists con esos filtros.</td></tr>')+'</table>';
 }
 function verCl(n){
-  var r = T.cl.registros.filter(function(x){ return x.numero===n; })[0]; if (!r) return;
+  var r = T.cl && T.cl.registros.filter(function(x){ return x.numero===n; })[0];
+  if (!r){ llamar('adminChecklists', S.token, ahora().slice(0,10)).then(function(d){ T.cl = d; if (d.registros.some(function(x){ return x.numero===n; })) verCl(n); }); return; }
   modal('<div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><h2 style="margin:0">'+esc(r.numero)+' · '+esc(r.codigo)+'</h2><span class="est '+(r.resultado==='No habilitado'?'No':(r.resultado==='Habilitado'?'Operativo':'Abierta'))+'">'+esc(r.resultado)+'</span></div>'+
     '<div class="dato" style="margin-top:8px">'+esc(r.equipo)+' · Formulario '+esc(r.plantilla)+'</div>'+
     '<div class="dato">'+esc(r.operador)+' · '+esc(r.fecha)+(r.lectura?' · Lectura '+esc(r.lectura):'')+'</div>'+
