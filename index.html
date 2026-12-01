@@ -57,6 +57,15 @@
   .acciones{display:grid;gap:10px;margin-top:18px}
   .vacio{color:var(--gris);text-align:center;padding:24px 0}
   .dato{font-size:14px;margin:2px 0}
+  .selp-chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+  .selp-chip{display:inline-flex;align-items:center;gap:6px;background:#E6F0F8;color:var(--azul);border-radius:999px;padding:6px 6px 6px 12px;font-size:14px;font-weight:600}
+  .selp-chip button{border:0;background:#fff;color:var(--azul);border-radius:999px;width:26px!important;min-width:0!important;height:26px!important;min-height:0!important;padding:0!important;font-size:14px;line-height:26px;cursor:pointer;margin:0!important;flex:none;box-shadow:none}
+  .selp-lista{max-height:240px;overflow-y:auto;border:1px solid #D5DCE3;border-radius:10px;margin-top:6px;background:#fff}
+  .selp-op{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid #EEF1F4;cursor:pointer;font-size:15px}
+  .selp-op:last-child{border-bottom:0}
+  .selp-op input{width:20px;height:20px;margin:0;flex:none}
+  .selp-op small{color:#667085;margin-left:auto;font-size:12px;text-align:right}
+  .selp-op.on{background:#F3F8FC}
   .oculto{display:none}
   .grupo{background:#fff;border:1px solid #E2E6EA;border-radius:12px;margin-bottom:12px;overflow:hidden}
   .grupo .gcab{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;background:#EEF1F4;font-weight:700}
@@ -185,6 +194,47 @@ if (ES_WEB) {
 var S = { token: null, usuario: null, equipos: [], tecnicos: [], ots: [], ot: null, usuarios: [], checklists: [], cl: null, qr: '' };
 var STAFF = ['Técnico','Supervisor','Administrador'];
 var ABRE = ['Técnico','Administrador'];
+/* Selector de varias personas con buscador (tarea spot). Los elegidos quedan en _selp[id]. */
+var _selp = {};
+function listaNombres(v){ return String(v||'').split(/\s*,\s*/).filter(function(x){ return x; }); }
+function personalTodo(){
+  var p = (S.personal && S.personal.length) ? S.personal : (S.tecnicos||[]).map(function(t){ return { nombre:t.nombre, rol:'', mtto:true }; });
+  var disp = {}; (S.tecnicos||[]).forEach(function(t){ if (t.disp) disp[t.nombre] = t.disp; });
+  return p.map(function(x){ return { nombre:x.nombre, rol:x.rol, mtto:x.mtto, disp:disp[x.nombre]||'' }; });
+}
+function selPersonasHTML(id, elegidos){
+  _selp[id] = elegidos.slice();
+  return '<div id="'+id+'"><div class="selp-chips" id="'+id+'_ch"></div>'+
+    '<input id="'+id+'_q" type="search" autocomplete="off" placeholder="🔎 Buscá por nombre o rol" oninput="selPintar(\''+id+'\')">'+
+    '<div class="selp-lista" id="'+id+'_l"></div></div>';
+}
+function selNorm(t){ return String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,''); }
+function selPintar(id){
+  var el = _selp[id] || [], q = selNorm($(id+'_q') ? $(id+'_q').value : '').trim();
+  $(id+'_ch').innerHTML = el.length ? el.map(function(n, i){ return '<span class="selp-chip">'+esc(n)+'<button type="button" aria-label="Quitar '+esc(n)+'" onclick="selQuitar(\''+id+'\','+i+')">✕</button></span>'; }).join('')
+    : '<span class="dato" style="color:#667085">Sin asignar todavía</span>';
+  var ops = personalTodo().filter(function(p){ return !q || q.split(/\s+/).every(function(w){ return selNorm(p.nombre+' '+p.rol).indexOf(w) >= 0; }); });
+  // Primero Mantenimiento, después el resto; cada grupo por nombre
+  ops.sort(function(a,b){ return (b.mtto?1:0)-(a.mtto?1:0) || a.nombre.localeCompare(b.nombre,'es'); });
+  $(id+'_l').innerHTML = ops.length ? ops.map(function(p){
+    var on = el.indexOf(p.nombre) >= 0;
+    return '<label class="selp-op'+(on?' on':'')+'"><input type="checkbox"'+(on?' checked':'')+' data-n="'+esc(p.nombre)+'" onchange="selTocar(\''+id+'\',this)">'+
+      '<span>'+esc(p.nombre)+'</span><small>'+esc([p.mtto?'Mantenimiento':p.rol, p.disp].filter(Boolean).join(' · '))+'</small></label>';
+  }).join('') : '<div class="dato" style="padding:10px 12px">No encontramos a nadie con ese nombre.</div>';
+}
+function selTocar(id, cb){
+  var n = cb.getAttribute('data-n'), el = _selp[id];
+  if (cb.checked && el.indexOf(n) < 0) el.push(n);
+  if (!cb.checked) el.splice(el.indexOf(n), 1);
+  var q = $(id+'_q'); if (q && q.value){ q.value = ''; }
+  selPintar(id); selCambio(id);
+  if (q) q.focus();
+}
+function selQuitar(id, i){ _selp[id].splice(i, 1); selPintar(id); selCambio(id); }
+function selCambio(id){
+  // En la tarea spot, la cantidad de personas sigue a la cantidad de asignados (se puede corregir a mano)
+  if (id === 'tasig' && $('tper') && _selp[id].length){ $('tper').value = _selp[id].length; calcHHspot(); }
+}
 function tecLbl(t){ return t.nombre + (t.disp ? ' · '+t.disp : ''); }
 function esInmueble(e){ return e && (e.tipo==='Inmueble' || /^(Oficina|Baño|Cocina|Taller|Pañol|Predio|Iluminación)/.test(e.codigo)); }
 
@@ -298,7 +348,7 @@ function cerrarSesion(reentrar){ S.token=null; S.usuario=null; if (_adm.t){ clea
 function inicio(ini){
   vigilarAdmin();
   (ini ? Promise.resolve(ini) : llamar('datosIniciales', S.token)).then(function(d){
-    S.equipos=d.equipos; S.tecnicos=d.tecnicos; S.ots=d.ots; S.checklists=d.checklists; S.plantillas=d.plantillas||null; S.medioDia=d.medioDia||[]; S.pedidos=d.pedidos||[];
+    S.equipos=d.equipos; S.tecnicos=d.tecnicos; S.personal=d.personal||[]; S.ots=d.ots; S.checklists=d.checklists; S.plantillas=d.plantillas||null; S.medioDia=d.medioDia||[]; S.pedidos=d.pedidos||[];
     $('btnSalir').classList.remove('oculto');
     $('quien').textContent = S.usuario.nombre + ' · ' + S.usuario.rol;
     if (S.qrOT && STAFF.indexOf(S.usuario.rol) >= 0){
@@ -630,11 +680,10 @@ function formTarea(){
   var o = S.ot, cierra = ['Técnico','Supervisor','Administrador'].indexOf(S.usuario.rol) >= 0;
   var cambiaAsig = !o.numero || S.usuario.rol === 'Administrador';
   S.ot.asignadoAntes = o.asignadoAntes != null ? o.asignadoAntes : (o.asignado||'');
-  var opsAsig = '<option value="">Sin asignar</option>'+(S.tecnicos||[]).map(function(t){ return '<option value="'+esc(t.nombre)+'"'+(t.nombre===o.asignado?' selected':'')+'>'+esc(tecLbl(t))+'</option>'; }).join('');
   $('app').innerHTML = '<h2>'+(o.numero ? esc(o.numero)+' · Tarea spot' : 'Tarea spot')+'</h2>'+
     '<div class="tarjeta">'+
-    (cambiaAsig ? '<label for="tasig">¿A quién se la asignamos?</label><select id="tasig">'+opsAsig+'</select>'
-                : '<div class="dato">Asignada a <b>'+esc(o.asignado||'nadie todavía')+'</b></div>')+
+    (cambiaAsig ? '<label for="tasig_q">¿A quién se la asignamos? <span style="font-weight:normal">(podés elegir varias personas)</span></label>'+selPersonasHTML('tasig', listaNombres(o.asignado))
+                : '<div class="dato">Asignada a <b>'+esc(listaNombres(o.asignado).join(', ')||'nadie todavía')+'</b></div>')+
     '<label for="tsol">¿Quién lo pidió?</label><input id="tsol" value="'+esc(o.solicito)+'" placeholder="Nombre y sector">'+
     '<label for="tlug">Lugar / sector</label><input id="tlug" value="'+esc(o.lugar)+'" placeholder="Ej.: oficina de administración, portón de ingreso">'+
     '<label for="teq">Equipo o inmueble (si corresponde)</label><select id="teq"><option value="">Ninguno (otro lugar)</option>'+opcionesEquipos(o.codigo).replace('<option value="">Elegí el equipo o inmueble</option>','')+'</select>'+
@@ -654,6 +703,7 @@ function formTarea(){
     (cierra?'<button class="ok" onclick="guardarTareaUI(true)">Guardar y cerrar</button>':'')+
     '<button class="sec" onclick="volver()">Volver</button></div>';
   pintarReps();
+  if ($('tasig')) selPintar('tasig');
   $('tini').addEventListener('input', calcHHspot); $('tfin').addEventListener('input', calcHHspot);
   // Si las horas guardadas no salen del cálculo de corrido, es porque se cargaron horas por persona
   var pers = parseInt(o.personas,10) || 1, hhG = Number(String(o.hh||'').replace(',','.'));
@@ -684,18 +734,22 @@ function guardarTareaUI(cerrar){
     var d = { numero:S.ot.numero, solicito:$('tsol').value, lugar:$('tlug').value, codigo:$('teq').value,
       descripcion:$('tdes').value, trabajo:$('ttra').value, inicio:$('tini').value, fin:$('tfin').value,
       personas:$('tper').value, horasPersona:$('thp').value, repuestos:S.ot.repuestos, observaciones:$('tobs').value, foto:foto };
-    if ($('tasig')) d.asignado = $('tasig').value;
+    if ($('tasig')) d.asignado = _selp.tasig.slice();
     return llamar('guardarTarea', S.token, d, cerrar);
   }).then(function(t){
     aviso(t);
     var lista = [], mn = /(OT-\d+)/.exec(t), nro = mn ? mn[1] : S.ot.numero;
-    var asig = $('tasig') ? $('tasig').value : '';
-    // Aviso al mecánico: cuando se asigna (tarea nueva o cambio de persona) y la tarea no se cerró en el mismo paso
-    if (!cerrar && asig && asig !== S.usuario.nombre && asig !== S.ot.asignadoAntes){
-      var pn = asig.split(' ')[0], lug = $('tlug').value.trim(), eq = $('teq').value, des = $('tdes').value.trim().replace(/\s+/g,' ');
-      lista.push({ label:'📲 Avisar a '+pn+' (mecánico)', texto:'Mantenimiento CDS: '+pn+', te asignaron la tarea spot '+nro+
-        ((eq||lug)?' · '+[eq,lug].filter(Boolean).join(' · '):'')+'. Pedido: '+des.slice(0,160)+($('tsol').value.trim()?' (lo pidió '+$('tsol').value.trim()+')':'')+'. Abrila: '+URL_APP+'?ot='+encodeURIComponent(nro) });
-    }
+    var asigs = $('tasig') ? _selp.tasig.slice() : [], antes = listaNombres(S.ot.asignadoAntes);
+    // Aviso a cada persona recién asignada (tarea nueva o persona agregada), si la tarea no se cerró en el mismo paso
+    if (!cerrar) asigs.filter(function(a){ return a !== S.usuario.nombre && antes.indexOf(a) < 0; }).forEach(function(asig){
+      // Mantenimiento figura como "Nombre Apellido"; el resto del personal, como "Apellido Nombre": a ellos se los saluda con el nombre completo
+      var esMtto = (S.tecnicos||[]).some(function(t){ return t.nombre === asig; });
+      var pn = esMtto ? asig.split(' ')[0] : asig, lug = $('tlug').value.trim(), eq = $('teq').value, des = $('tdes').value.trim().replace(/\s+/g,' ');
+      var otros = asigs.filter(function(x){ return x !== asig; });
+      lista.push({ label:'📲 Avisar a '+asig, texto:'Mantenimiento CDS: '+pn+', te asignaron la tarea spot '+nro+
+        ((eq||lug)?' · '+[eq,lug].filter(Boolean).join(' · '):'')+'. Pedido: '+des.slice(0,160)+($('tsol').value.trim()?' (lo pidió '+$('tsol').value.trim()+')':'')+
+        (otros.length?'. Trabajás con '+otros.join(', '):'')+'. Abrila: '+URL_APP+'?ot='+encodeURIComponent(nro) });
+    });
     var mp = /Pedido (PED-\d+)/.exec(S.ot.origen||'');
     if (cerrar && mp && S.ot.solicito) lista.push({ label:'📲 Avisar a '+S.ot.solicito+' (pidió)', texto:txtSolicitante(S.ot.solicito, 'Tu pedido '+mp[1]+(S.ot.lugar?' ('+S.ot.lugar+')':'')+' quedó resuelto.'+($('ttra')&&$('ttra').value?' Se hizo: '+$('ttra').value.trim()+'.':'')) });
     if (lista.length) ofrecerWAvarios(lista, volver); else volver();
