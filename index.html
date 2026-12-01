@@ -1016,7 +1016,7 @@ function tOT(){
       '<div><label for="fti">Tipo</label><select id="fti"><option value="">Todos</option>'+Object.keys(tipos).sort().map(function(t){ return '<option'+(f.tipo===t?' selected':'')+'>'+esc(t)+'</option>'; }).join('')+'</select></div>'+
       '<div><label for="fca">Fechas por</label><select id="fca">'+[['apertura','Apertura'],['cierre','Cierre'],['trabajo','Inicio del trabajo']].map(function(x){ return '<option value="'+x[0]+'"'+(f.campo===x[0]?' selected':'')+'>'+x[1]+'</option>'; }).join('')+'</select></div>'+
       '<div><label for="fde">Desde</label><input id="fde" type="date" value="'+esc(f.desde)+'"></div><div><label for="fha">Hasta</label><input id="fha" type="date" value="'+esc(f.hasta)+'"></div>'+
-      '<div><label for="fex">Mostrar</label><select id="fex">'+[['','Todas'],['hh','Con horas hombre'],['parada','Con equipo detenido']].map(function(x){ return '<option value="'+x[0]+'"'+(f.extra===x[0]?' selected':'')+'>'+x[1]+'</option>'; }).join('')+'</select></div>'+
+      '<div><label for="fex">Mostrar</label><select id="fex">'+[['','Todas'],['hh','Con horas hombre'],['parada','Con parada (histórico)'],['detenidos','Equipo detenido ahora'],['sinasig','Activas sin asignar']].map(function(x){ return '<option value="'+x[0]+'"'+(f.extra===x[0]?' selected':'')+'>'+x[1]+'</option>'; }).join('')+'</select></div>'+
       '<div style="flex:1;min-width:200px"><label for="fq">Buscar</label><input id="fq" placeholder="Número, equipo, lugar, texto, persona" value="'+esc(f.q)+'"></div>'+
       '<button class="sec chico" onclick="T.ots=null;tOT()">Actualizar</button></div><div id="otres" class="dato" style="color:var(--gris);margin-bottom:6px"></div><div class="scroll" id="ottabla"></div>';
     ['fes','fti','fca','fde','fha','fex'].forEach(function(id){ $(id).onchange = filtrarOT; }); $('fq').oninput = filtrarOT;
@@ -1036,16 +1036,23 @@ function filtrarOT(){
     if (f.hasta && dia > f.hasta) return false;
     if (f.extra==='hh' && !(Number(o.hh) > 0)) return false;
     if (f.extra==='parada' && o.detenido!=='Sí') return false;
+    if (f.extra==='detenidos' && !o.sigueDetenido) return false;
+    if (f.extra==='sinasig' && !(o.activa && !o.asignado)) return false;
     if (q && [o.numero,o.codigo,o.equipo,o.descripcion,o.abrio,o.asignado,o.cerro,o.trabajo].join(' ').toLowerCase().indexOf(q)<0) return false;
     return true;
   });
-  var thh = l.reduce(function(a,o){ return a+(Number(o.hh)||0); },0), tpa = l.reduce(function(a,o){ return a+(Number(o.parada)||0); },0);
-  $('otres').innerHTML = '<b>'+l.length+' OT</b>'+(thh?' · '+fmtN(thh)+' horas hombre':'')+(tpa?' · '+fmtN(tpa)+' horas de parada':'');
+  var thh = l.reduce(function(a,o){ return a+(Number(o.hh)||0); },0), tpa = l.reduce(function(a,o){ return a+(Number(o.parada)||Number(o.paradaViva)||0); },0);
+  var nDet = l.filter(function(o){ return o.sigueDetenido; }).length, nSin = l.filter(function(o){ return o.activa && !o.asignado; }).length;
+  $('otres').innerHTML = '<b>'+l.length+' OT</b>'+(thh?' · '+fmtN(thh)+' horas hombre':'')+(tpa?' · '+fmtN(tpa)+' horas de parada (incluye las que siguen corriendo)':'')+
+    (nDet?' · <span class="est Fuera">'+nDet+' equipo'+(nDet===1?'':'s')+' detenido'+(nDet===1?'':'s')+' ahora</span>':'')+(nSin?' · <span class="est Abierta">'+nSin+' sin asignar</span>':'');
   $('ottabla').innerHTML = '<table class="tabla"><tr><th>N°</th><th>Apertura</th><th>Equipo / lugar</th><th>Tipo</th><th>Prioridad</th><th>Estado</th><th>Asignada a</th><th class="num">HH</th><th class="num">Parada (h)</th><th>Descripción</th></tr>'+
     (l.map(function(o){
-      return '<tr class="clic" onclick="verOT(\''+esc(o.numero)+'\')"><td style="white-space:nowrap"><b>'+esc(o.numero)+'</b></td><td style="white-space:nowrap">'+esc(o.fecha)+'</td><td>'+esc(o.equipo)+(o.detenido==='Sí'&&o.estado!=='Cerrada'&&o.estado!=='Anulada'?' <span class="est Fuera">detenido</span>':'')+'</td>'+
-        '<td>'+esc(o.tipo)+'</td><td>'+esc(o.prioridad)+'</td><td><span class="est '+esc(o.estado.split(' ')[0])+'">'+esc(o.estado)+'</span></td><td>'+esc(o.asignado||'—')+'</td>'+
-        '<td class="num">'+esc(o.hh?fmtN(o.hh):'')+'</td><td class="num">'+esc(o.parada?fmtN(o.parada):(o.detenido==='Sí'&&o.estado!=='Cerrada'&&o.estado!=='Anulada'?'en curso':''))+'</td><td>'+esc(o.descripcion.slice(0,110))+(o.descripcion.length>110?'…':'')+'</td></tr>';
+      var parada = o.sigueDetenido ? '<b style="color:var(--rojo)">'+esc(o.paradaViva!==''?fmtN(o.paradaViva):'?')+'</b><div style="font-size:11px;color:var(--rojo)">sigue detenido</div>'
+        : esc(o.parada?fmtN(o.parada):'');
+      return '<tr class="clic" onclick="verOT(\''+esc(o.numero)+'\')"><td style="white-space:nowrap"><b>'+esc(o.numero)+'</b></td><td style="white-space:nowrap">'+esc(o.fecha)+'</td><td>'+esc(o.equipo)+(o.sigueDetenido?' <span class="est Fuera">detenido</span>':'')+'</td>'+
+        '<td>'+esc(o.tipo)+'</td><td>'+esc(o.prioridad)+'</td><td><span class="est '+esc(o.estado.split(' ')[0])+'">'+esc(o.estado)+'</span>'+(o.paraCerrar?'<div style="margin-top:3px"><span class="est Operativo">para cerrar</span></div>':'')+'</td>'+
+        '<td>'+(o.asignado?esc(o.asignado):(o.activa?'<span class="est Abierta">sin asignar</span>':'—'))+'</td>'+
+        '<td class="num">'+esc(o.hh?fmtN(o.hh):'')+'</td><td class="num">'+parada+'</td><td>'+esc(o.descripcion.slice(0,110))+(o.descripcion.length>110?'…':'')+'</td></tr>';
     }).join('') || '<tr><td colspan="10" class="vacio">No hay OT con esos filtros.</td></tr>')+'</table>';
 }
 /* ---------- Tablero abierto: cada 5 minutos busca pedidos y checklists nuevos, suena y actualiza ---------- */
@@ -1186,6 +1193,8 @@ function verOT(n){
     modal('<div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><h2 style="margin:0">'+esc(o.numero)+' · '+esc(o.equipo)+'</h2><span class="est '+esc(o.estado.split(' ')[0])+'">'+esc(o.estado)+'</span></div>'+
       '<div class="dato" style="margin-top:8px">'+esc(o.tipo)+(o.prioridad?' · Prioridad '+esc(o.prioridad):'')+(o.origen?' · Origen: '+esc(o.origen):'')+'</div>'+
       '<div class="dato">Abrió '+esc(o.abrio)+' el '+esc(o.fecha)+(o.cerro?' · Cerró '+esc(o.cerro)+' el '+esc(o.cierre):'')+'</div>'+
+      (o.sigueDetenido?'<div class="dato" style="color:var(--rojo)"><b>Equipo detenido desde '+esc(o.desdeParada||'—')+'</b>'+(o.paradaViva!==''?' · lleva '+esc(fmtN(o.paradaViva))+' h':'')+'</div>':'')+
+      (!o.sigueDetenido&&o.detenido==='Sí'&&o.finParada&&o.activa?'<div class="dato">El equipo volvió a servicio el '+esc(o.finParada)+'.'+(o.paraCerrar?' Falta cerrar la OT.':'')+'</div>':'')+
       (o.hh||o.parada?'<div class="dato">Horas hombre: '+esc(fmtN(o.hh))+(o.parada?' · Horas de parada: '+esc(fmtN(o.parada)):'')+'</div>':'')+
       '<h3>Descripción</h3><div class="dato" style="white-space:pre-wrap">'+esc(o.descripcion)+'</div>'+
       (o.trabajo?'<h3>Trabajo realizado</h3><div class="dato" style="white-space:pre-wrap">'+esc(o.trabajo)+'</div>':'')+
