@@ -340,7 +340,7 @@ function guardarIni(){
     plantillas:S.plantillas, medioDia:S.medioDia, pedidos:S.pedidos })); } catch(e){}
 }
 function aplicarIni(d){
-  S.equipos=d.equipos; S.tecnicos=d.tecnicos; S.personal=d.personal||[]; S.ots=d.ots; S.checklists=d.checklists; S.plantillas=d.plantillas||null; S.medioDia=d.medioDia||[]; S.pedidos=d.pedidos||[];
+  S.equipos=d.equipos; S.tecnicos=d.tecnicos; S.personal=d.personal||[]; S.jornada=d.jornada||S.jornada; S.ots=d.ots; S.checklists=d.checklists; S.plantillas=d.plantillas||null; S.medioDia=d.medioDia||[]; S.pedidos=d.pedidos||[];
   if (d.usuario && d.usuario.rol){ S.usuario.rol = d.usuario.rol; S.usuario.nombre = d.usuario.nombre; }
 }
 /* Datos frescos que llegan después de mostrar la pantalla guardada: se repinta solo si sigue en el inicio. */
@@ -605,7 +605,7 @@ function abrirOT(n){
 }
 function detalle(){
   var o = S.ot, cierra = S.usuario.rol === 'Administrador', termina = ['Técnico','Supervisor'].indexOf(S.usuario.rol) >= 0;
-  var esp = (o.esperas||[]).filter(function(e){ return e.abierta; })[0];
+  var esp = (o.esperas||[]).filter(function(e){ return e.abierta && !e.jefatura; })[0];
   var html = '<h2>'+esc(o.numero)+' · '+esc(o.equipo)+'</h2>'+
     (o.estado==='Pausada'&&esp?'<div class="alerta" style="background:#FDECEA;color:#B42318;border-color:#B42318"><b>⏸ PAUSADA: esperando repuesto.</b> '+esc(esp.repuesto)+' · '+esc(esp.donde)+
       (esp.estimada?' · llegada estimada '+esc(esp.estimada):'')+'. El equipo está no habilitado. Lleva '+fmtH(esp.horas)+' de espera.'+
@@ -632,7 +632,7 @@ function detalle(){
     '<label for="lec2">Lectura del equipo (horas o km)</label><input id="lec2" inputmode="decimal" value="'+esc(o.lectura)+'">'+
     '<label class="check"><input type="checkbox" id="det2" '+(o.detenido?'checked':'')+' onchange="$(\'bloqDet2\').classList.toggle(\'oculto\',!this.checked)"> El equipo estuvo detenido</label>'+
     '<div id="bloqDet2" class="'+(o.detenido?'':'oculto')+'"><div class="fechas"><div><label for="ip2">Desde</label><input id="ip2" type="datetime-local" value="'+esc(o.inicioParada)+'"></div>'+
-    '<div><label for="fp2">Hasta</label><input id="fp2" type="datetime-local" value="'+esc(o.finParada)+'"></div></div></div>'+
+    '<div><label>Hasta</label><div class="dato" style="padding-top:8px">La parada sigue contando hasta que se cierre la OT.</div><input id="fp2" type="hidden" value=""></div></div></div>'+
     '<label for="obs">Observaciones</label><textarea id="obs">'+esc(o.observaciones)+'</textarea>'+
     '<label for="foto2">Foto del trabajo terminado (opcional)</label><input id="foto2" type="file" accept="image/*" capture="environment">'+
     '</div><div class="acciones"><button class="prim" onclick="guardar(false)">Guardar avance</button>'+
@@ -743,22 +743,44 @@ function formTarea(){
   if (hhG > 0 && Math.abs(hhG - netoSpot()*pers) > 0.05) $('thp').value = String(Math.round(hhG/pers*100)/100).replace('.',',');
   calcHHspot();
 }
-function esperaSpot(){ return (S.ot.esperas||[]).reduce(function(a,e){ return a + (Number(e.horas)||0); }, 0); }
+/* Mismo criterio que el servidor: en el mismo día cuentan las horas de reloj; si pasa de un día a otro,
+   solo las horas dentro de la jornada (sin noches ni domingos). */
+function horasJornadaJS(a, b){
+  var J = S.jornada || {1:[8,18.5],2:[8,18.5],3:[8,18.5],4:[8,18.5],5:[8,18.5],6:[8,14]}, tot = 0;
+  for (var d = new Date(a.getFullYear(), a.getMonth(), a.getDate()); d < b; d = new Date(d.getFullYear(), d.getMonth(), d.getDate()+1)){
+    var w = J[d.getDay()]; if (!w) continue;
+    var x = Math.max(a, d.getTime() + w[0]*3600000), y = Math.min(b, d.getTime() + w[1]*3600000);
+    if (y > x) tot += y - x;
+  }
+  return tot/3600000;
+}
+function horasTrabajoJS(a, b){ if (!a || !b || b <= a) return 0; return a.toDateString() === b.toDateString() ? (b - a)/3600000 : horasJornadaJS(a, b); }
+function parseFechaUI(t){ var m = /(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2})/.exec(t||''); return m ? new Date(+m[3], +m[2]-1, +m[1], +m[4], +m[5]) : null; }
+function esperaSpot(){
+  var i = $('tini') && $('tini').value ? new Date($('tini').value) : null, f = $('tfin') && $('tfin').value ? new Date($('tfin').value) : null;
+  if (!i || !f) return 0;
+  var mismo = i.toDateString() === f.toDateString();
+  return (S.ot.esperas||[]).reduce(function(acc,e){
+    var a = parseFechaUI(e.inicio), b = e.fin ? parseFechaUI(e.fin) : f; if (!a) return acc + (Number(e.horas)||0);
+    a = a > i ? a : i; b = b < f ? b : f;
+    return acc + (b > a ? (mismo ? (b - a)/3600000 : horasJornadaJS(a, b)) : 0);
+  }, 0);
+}
 function netoSpot(){
   var i = $('tini') && $('tini').value ? new Date($('tini').value) : null, f = $('tfin') && $('tfin').value ? new Date($('tfin').value) : null;
   if (!i || !f || f < i) return 0;
-  return Math.max(0, Math.round(((f - i)/3600000 - esperaSpot())*100)/100);
+  return Math.max(0, Math.round((horasTrabajoJS(i, f) - esperaSpot())*100)/100);
 }
 function calcHHspot(){
   var box = $('thhcalc'); if (!box) return;
   var i = $('tini').value, f = $('tfin').value, p = parseInt($('tper').value,10) || 0;
   if (!i || !f || !p){ box.innerHTML = ''; return; }
-  var bruto = Math.round((new Date(f) - new Date(i))/36000)/100, esp = Math.round(esperaSpot()*100)/100, neto = netoSpot();
+  var mismoDia = new Date(i).toDateString() === new Date(f).toDateString();
+  var bruto = Math.round(horasTrabajoJS(new Date(i), new Date(f))*100)/100, esp = Math.round(esperaSpot()*100)/100, neto = netoSpot();
   var hp = Number(String($('thp').value||'').replace(',','.'));
   var n = function(x){ return String(Math.round(x*100)/100).replace('.',','); };
   if (hp > 0) box.innerHTML = '<b>Horas hombre: '+n(hp*p)+'</b> = '+n(hp)+' h trabajadas × '+p+' persona'+(p>1?'s':'');
-  else box.innerHTML = '<b>Horas hombre: '+n(neto*p)+'</b> = '+n(bruto)+' h entre inicio y fin'+(esp?' − '+n(esp)+' h esperando repuesto':'')+' × '+p+' persona'+(p>1?'s':'')+
-    (neto > 10 ? '<br><span style="color:#B42318">Son más de 10 h: si no trabajaron de corrido, completá las horas trabajadas por persona.</span>' : '');
+  else box.innerHTML = '<b>Horas hombre: '+n(neto*p)+'</b> = '+n(bruto)+' h '+(mismoDia?'entre inicio y fin':'de jornada entre inicio y fin (sin noches ni domingos)')+(esp?' − '+n(esp)+' h en pausa':'')+' × '+p+' persona'+(p>1?'s':'');
 }
 function guardarTareaUI(cerrar){
   leerReps();
@@ -1041,18 +1063,20 @@ function filtrarOT(){
     if (q && [o.numero,o.codigo,o.equipo,o.descripcion,o.abrio,o.asignado,o.cerro,o.trabajo].join(' ').toLowerCase().indexOf(q)<0) return false;
     return true;
   });
-  var thh = l.reduce(function(a,o){ return a+(Number(o.hh)||0); },0), tpa = l.reduce(function(a,o){ return a+(Number(o.parada)||Number(o.paradaViva)||0); },0);
+  var thh = l.reduce(function(a,o){ return a+(o.activa?(Number(o.hhViva)||0):(Number(o.hh)||0)); },0), tpa = l.reduce(function(a,o){ return a+(o.sigueDetenido?(Number(o.paradaViva)||0):(Number(o.parada)||0)); },0);
   var nDet = l.filter(function(o){ return o.sigueDetenido; }).length, nSin = l.filter(function(o){ return o.activa && !o.asignado; }).length;
   $('otres').innerHTML = '<b>'+l.length+' OT</b>'+(thh?' · '+fmtN(thh)+' horas hombre':'')+(tpa?' · '+fmtN(tpa)+' horas de parada (incluye las que siguen corriendo)':'')+
     (nDet?' · <span class="est Fuera">'+nDet+' equipo'+(nDet===1?'':'s')+' detenido'+(nDet===1?'':'s')+' ahora</span>':'')+(nSin?' · <span class="est Abierta">'+nSin+' sin asignar</span>':'');
   $('ottabla').innerHTML = '<table class="tabla"><tr><th>N°</th><th>Apertura</th><th>Equipo / lugar</th><th>Tipo</th><th>Prioridad</th><th>Estado</th><th>Asignada a</th><th class="num">HH</th><th class="num">Parada (h)</th><th>Descripción</th></tr>'+
     (l.map(function(o){
-      var parada = o.sigueDetenido ? '<b style="color:var(--rojo)">'+esc(o.paradaViva!==''?fmtN(o.paradaViva):'?')+'</b><div style="font-size:11px;color:var(--rojo)">sigue detenido</div>'
+      var parada = o.sigueDetenido ? '<b style="color:var(--rojo)">'+esc(o.paradaViva!==''?fmtN(o.paradaViva):'?')+'</b><div style="font-size:11px;color:var(--rojo)">sigue corriendo</div>'
         : esc(o.parada?fmtN(o.parada):'');
+      var hhTxt = o.activa ? (Number(o.hhViva) ? '<b>'+esc(fmtN(o.hhViva))+'</b><div style="font-size:11px;color:var(--gris)">'+(o.estado==='Pausada'?'pausada':'sigue corriendo')+'</div>' : '')
+        : esc(o.hh?fmtN(o.hh):'');
       return '<tr class="clic" onclick="verOT(\''+esc(o.numero)+'\')"><td style="white-space:nowrap"><b>'+esc(o.numero)+'</b></td><td style="white-space:nowrap">'+esc(o.fecha)+'</td><td>'+esc(o.equipo)+(o.sigueDetenido?' <span class="est Fuera">detenido</span>':'')+'</td>'+
         '<td>'+esc(o.tipo)+'</td><td>'+esc(o.prioridad)+'</td><td><span class="est '+esc(o.estado.split(' ')[0])+'">'+esc(o.estado)+'</span>'+(o.paraCerrar?'<div style="margin-top:3px"><span class="est Operativo">para cerrar</span></div>':'')+'</td>'+
         '<td>'+(o.asignado?esc(o.asignado):(o.activa?'<span class="est Abierta">sin asignar</span>':'—'))+'</td>'+
-        '<td class="num">'+esc(o.hh?fmtN(o.hh):'')+'</td><td class="num">'+parada+'</td><td>'+esc(o.descripcion.slice(0,110))+(o.descripcion.length>110?'…':'')+'</td></tr>';
+        '<td class="num">'+hhTxt+'</td><td class="num">'+parada+'</td><td>'+esc(o.descripcion.slice(0,110))+(o.descripcion.length>110?'…':'')+'</td></tr>';
     }).join('') || '<tr><td colspan="10" class="vacio">No hay OT con esos filtros.</td></tr>')+'</table>';
 }
 /* ---------- Tablero abierto: cada 5 minutos busca pedidos y checklists nuevos, suena y actualiza ---------- */
@@ -1147,7 +1171,10 @@ function verFotoApp(url){
 function htmlEsperas(es){
   if (!es || !es.length) return '';
   var tot = es.reduce(function(a,e){ return a+(Number(e.horas)||0); }, 0);
-  return '<h3>Espera de repuestos · '+fmtH(tot)+'</h3>'+es.map(function(e){
+  return '<h3>Pausas y esperas de repuesto · '+fmtH(tot)+'</h3>'+es.map(function(e){
+    if (e.jefatura) return '<div class="cl" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><b>'+esc(e.repuesto)+'</b>'+
+      '<span class="chip" style="'+(e.abierta?'background:#EFE7F7;color:#6B3FA0':'')+'">'+(e.abierta?'Pausada':'Retomada')+'</span></div>'+
+      '<div class="dato" style="margin:2px 0 0;color:var(--gris)">Pausó '+esc(e.pauso)+' el '+esc(e.inicio)+(e.fin?' · se retomó el '+esc(e.fin):'')+' · '+fmtH(e.horas)+'</div></div>';
     return '<div class="cl" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><b>'+esc(e.repuesto)+(e.codigo?' · '+esc(e.codigo):'')+'</b>'+
       '<span class="chip" style="'+(e.abierta?'background:#FDECEA;color:#B42318':'')+'">'+(e.abierta?'Esperando':'Recibido')+'</span></div>'+
       '<div class="dato" style="margin:4px 0 0">Dónde: '+esc(e.donde)+' · Pedido el '+esc(e.pedido)+(e.estimada?' · Llegada estimada '+esc(e.estimada):'')+'</div>'+
@@ -1194,8 +1221,9 @@ function verOT(n){
       '<div class="dato" style="margin-top:8px">'+esc(o.tipo)+(o.prioridad?' · Prioridad '+esc(o.prioridad):'')+(o.origen?' · Origen: '+esc(o.origen):'')+'</div>'+
       '<div class="dato">Abrió '+esc(o.abrio)+' el '+esc(o.fecha)+(o.cerro?' · Cerró '+esc(o.cerro)+' el '+esc(o.cierre):'')+'</div>'+
       (o.sigueDetenido?'<div class="dato" style="color:var(--rojo)"><b>Equipo detenido desde '+esc(o.desdeParada||'—')+'</b>'+(o.paradaViva!==''?' · lleva '+esc(fmtN(o.paradaViva))+' h':'')+'</div>':'')+
-      (!o.sigueDetenido&&o.detenido==='Sí'&&o.finParada&&o.activa?'<div class="dato">El equipo volvió a servicio el '+esc(o.finParada)+'.'+(o.paraCerrar?' Falta cerrar la OT.':'')+'</div>':'')+
-      (o.hh||o.parada?'<div class="dato">Horas hombre: '+esc(fmtN(o.hh))+(o.parada?' · Horas de parada: '+esc(fmtN(o.parada)):'')+'</div>':'')+
+      (o.activa&&Number(o.hhViva)?'<div class="dato">Horas hombre hasta ahora: <b>'+esc(fmtN(o.hhViva))+'</b>'+(o.estado==='Pausada'?' (pausada: no suman)':' (siguen sumando hasta que se pause o se cierre)')+'</div>':'')+
+      (o.sigueDetenido&&o.paraCerrar?'<div class="dato">El técnico la terminó: la parada sigue contando hasta que se cierre la OT.</div>':'')+
+      (!o.activa&&(o.hh||o.parada)?'<div class="dato">Horas hombre: '+esc(fmtN(o.hh))+(o.parada?' · Horas de parada: '+esc(fmtN(o.parada)):'')+'</div>':'')+
       '<h3>Descripción</h3><div class="dato" style="white-space:pre-wrap">'+esc(o.descripcion)+'</div>'+
       (o.trabajo?'<h3>Trabajo realizado</h3><div class="dato" style="white-space:pre-wrap">'+esc(o.trabajo)+'</div>':'')+
       ((o.fotoA||o.fotoC)?'<h3>Fotos</h3><div class="dato">'+(o.fotoA?linkFoto(o.fotoA,'📷 Foto de apertura'):'')+(o.fotoA&&o.fotoC?' · ':'')+(o.fotoC?linkFoto(o.fotoC,'📷 Foto del trabajo terminado'):'')+'</div>':'')+
@@ -1206,7 +1234,7 @@ function verOT(n){
       (!activa?'<div><label>&nbsp;</label><button class="sec" onclick="accionOT(\''+esc(o.numero)+'\',\'reabrir\')">Reabrir OT</button></div>':'')+
       (o.estado==='Abierta'||o.estado==='En curso'?'<div><label>&nbsp;</label><button class="sec" onclick="formRepuesto(\''+esc(o.numero)+'\',\'tablero\')">📦 Pedido de repuesto (pausa la OT)</button></div>':'')+
       (o.estado==='Abierta'||o.estado==='En curso'?'<div><label for="mpau">Pausar (motivo opcional)</label><div style="display:flex;gap:8px"><input id="mpau" placeholder="Ej.: entra una urgencia"><button class="sec chico" onclick="accionOT(\''+esc(o.numero)+'\',\'pausar\',$(\'mpau\').value)">⏸ Pausar</button></div></div>':'')+
-      (o.estado==='Pausada'?'<div><label>&nbsp;</label><button class="prim" onclick="accionOT(\''+esc(o.numero)+'\',\'reanudar\')">'+((o.esperas||[]).some(function(e){return e.abierta;})?'✅ Llegó el repuesto: reanudar':'▶ Reanudar OT')+'</button></div>':'')+
+      (o.estado==='Pausada'?'<div><label>&nbsp;</label><button class="prim" onclick="accionOT(\''+esc(o.numero)+'\',\'reanudar\')">'+((o.esperas||[]).some(function(e){return e.abierta&&!e.jefatura;})?'✅ Llegó el repuesto: reanudar':'▶ Reanudar OT')+'</button></div>':'')+
       (o.estado!=='Anulada'?'<div><label for="manu">Anular (motivo)</label><div style="display:flex;gap:8px"><input id="manu" placeholder="Ej.: cargada por error, duplicada"><button class="sec chico" style="color:var(--rojo);border-color:var(--rojo)" onclick="anularOT(\''+esc(o.numero)+'\')">Anular</button></div></div>':'')+
       '</div><div class="acciones" style="grid-template-columns:1fr 1fr">'+(activa?'<button class="prim" onclick="cerrarModal();$(\'app\').classList.remove(\'ancho\');abrirOT(\''+esc(o.numero)+'\')">Cargar avance / cerrar</button>':'<span></span>')+
       '<button class="sec" onclick="cerrarModal()">Cerrar ventana</button></div>');
