@@ -482,6 +482,7 @@ function nuevaOT(codSel){
     '<div><label for="prio">Prioridad</label>'+sel('prio',['Media','Alta','Baja'])+'</div></div>'+
     '<label for="origen">Origen</label>'+sel('origen',['Pedido del operador','Plan preventivo','Detectado por Mantenimiento','Checklist','Otro'])+
     '<label for="desc">Falla o trabajo a realizar</label><textarea id="desc"></textarea>'+
+    '<label for="oasig">¿A quién se la asignamos?</label><select id="oasig">'+opcionesAsignar(S.usuario.rol==='Técnico'?S.usuario.nombre:'')+'</select>'+
     '<label for="fap">Fecha y hora de apertura</label><input id="fap" type="datetime-local" value="'+ahora()+'">'+
     '<label for="lec">Lectura del equipo (horas o km)</label><input id="lec" inputmode="decimal">'+
     '<label class="check"><input type="checkbox" id="det" onchange="$(\'bloqDet\').classList.toggle(\'oculto\',!this.checked)"> El equipo está detenido</label>'+
@@ -489,14 +490,27 @@ function nuevaOT(codSel){
     '<label for="foto">Foto (opcional)</label><input id="foto" type="file" accept="image/*" capture="environment">'+
     '<div class="acciones"><button class="prim" onclick="guardarNueva()">Abrir OT</button><button class="sec" onclick="listado()">Cancelar</button></div></div>';
 }
+/* Lista de personas a las que se puede asignar una OT (mecánicos, pañol y administradores). */
+function opcionesAsignar(sel){
+  return '<option value="">Sin asignar por ahora</option>'+(S.tecnicos||[]).map(function(t){
+    return '<option value="'+esc(t.nombre)+'"'+(t.nombre===sel?' selected':'')+'>'+esc(tecLbl(t))+'</option>'; }).join('');
+}
 function guardarNueva(){
+  var asig = $('oasig') ? $('oasig').value : '', eqTxt = $('eq').options[$('eq').selectedIndex] ? $('eq').options[$('eq').selectedIndex].text : '';
+  var prio = $('prio').value, desc = $('desc').value.trim().replace(/\s+/g,' ');
   leerFoto('foto').then(function(foto){
-    var d = { codigo:$('eq').value, tipo:$('tipo').value, prioridad:$('prio').value, origen:$('origen').value,
+    var d = { codigo:$('eq').value, tipo:$('tipo').value, prioridad:prio, origen:$('origen').value,
       descripcion:$('desc').value, fechaApertura:$('fap').value, lectura:$('lec').value,
-      detenido:$('det').checked, inicioParada:$('ipar').value, foto:foto };
+      detenido:$('det').checked, inicioParada:$('ipar').value, foto:foto, asignado:asig };
     return llamar('crearOT', S.token, d);
-  }).then(function(n){ aviso('Se abrió la '+n+'.'); return llamar('listarOTs', S.token); })
-    .then(function(ots){ S.ots=ots; listado(); }).catch(function(){});
+  }).then(function(n){
+    aviso('Se abrió la '+n+(asig?' y quedó asignada a '+asig:'')+'.');
+    llamarSilencioso('listarOTs', S.token).then(function(ots){ S.ots=ots; if ($('inicioLista')) listado(); }).catch(function(){});
+    if (asig && asig !== S.usuario.nombre){
+      var pn = asig.split(' ')[0];
+      ofrecerWAvarios([{ label:'📲 Avisar a '+pn+' por WhatsApp', texto:'Mantenimiento CDS: '+pn+', te asignaron la '+n+' · '+eqTxt+' (prioridad '+prio+'). '+desc.slice(0,160)+'. Abrila: '+URL_APP+'?ot='+encodeURIComponent(n) }], listado);
+    } else listado();
+  }).catch(function(){});
 }
 
 /* ---------- Detalle / cierre ---------- */
@@ -810,7 +824,8 @@ function enviarPedido(){
 }
 
 /* =================== TABLERO GENERAL (Administradores) =================== */
-var URL_APP = ES_WEB ? (location.origin + location.pathname.replace(/index\.html$/, '')) : 'https://script.google.com/macros/s/AKfycbxJelo8z9bjNHtwZ4wWhoXShZO6impgtAPqtXtd8XQayN7nCHy_9WDQj3m8SO1eJOMT/exec';
+/* Links que manda el sistema (WhatsApp, QR nuevos): siempre a OTTO, que anda aunque haya varias cuentas de Google en el celular. */
+var URL_APP = 'https://otto-mtto.github.io/';
 var T = { tab:'resumen', mes:'', ots:null, f:{ estado:'activas', tipo:'', q:'', desde:'', hasta:'', campo:'apertura', extra:'' }, eq:null, fe:{ tipo:'', estado:'', q:'' }, it:null, pl:'',
           cv:'registros', cf:{ dia:'', resultado:'', q:'' }, cl:null };
 var SERIES = [['correctivo','Correctivo','#2a78d6'],['preventivo','Preventivo','#eb6834'],['tarea','Tarea spot','#1baf7a'],['otros','Otros','#eda100']];
