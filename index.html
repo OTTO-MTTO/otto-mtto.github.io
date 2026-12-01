@@ -463,8 +463,9 @@ function avisoOTs(){
   var nov = (S.ots||[]).filter(function(o){ return o.nueva; });
   if (!nov.length || $('modal')) { avisoPedidos(); return; }
   try { if (navigator.vibrate) navigator.vibrate([200,100,200]); } catch(e){}
-  modal('<h2 style="margin:0 0 8px">🔧 Te asignaron '+(nov.length>1?nov.length+' OT':'una OT')+'</h2>'+nov.map(function(o){
+  modal('<h2 style="margin:0 0 8px">🔧 '+(nov.length>1?'Tenés '+nov.length+' OT nuevas o con día cambiado':'Tenés una OT nueva o con día cambiado')+'</h2>'+nov.map(function(o){
       return '<div class="cl" style="display:block;cursor:pointer" onclick="vistoOTs(\''+esc(o.numero)+'\')"><div style="display:flex;justify-content:space-between;gap:8px"><span><b>'+esc(o.numero)+'</b> · '+esc(o.equipo||o.codigo)+'</span><span class="chip">'+esc(o.prioridad)+'</span></div>'+
+        (o.programada?'<div class="dato" style="margin:4px 0 0;color:var(--azul)"><b>📅 '+(o.programada===ahora().slice(0,10)?'Para hoy':'Para el '+esc(diaAg(o.programada)))+'</b></div>':'')+
         '<div class="dato" style="margin:4px 0 0">'+esc(o.tipo)+' · '+esc(o.descripcion).slice(0,110)+'</div></div>';
     }).join('')+'<div class="acciones"><button class="prim" onclick="vistoOTs()">Entendido</button></div>');
 }
@@ -632,7 +633,7 @@ function abrirOT(n){
   llamar('obtenerOT', S.token, n).then(function(o){ S.ot=o; if(!o.tecnicos.length) o.tecnicos=[]; if (o.tipo==='Tarea excepcional') formTarea(); else detalle(); });
 }
 function detalle(){
-  var o = S.ot, cierra = S.usuario.rol === 'Administrador', termina = ['Técnico','Supervisor'].indexOf(S.usuario.rol) >= 0;
+  var o = S.ot, cierra = ['Técnico','Supervisor','Administrador'].indexOf(S.usuario.rol) >= 0, termina = false;
   var esp = (o.esperas||[]).filter(function(e){ return e.abierta && !e.jefatura; })[0];
   var html = '<h2>'+esc(o.numero)+' · '+esc(o.equipo)+'</h2>'+
     (o.estado==='Pausada'&&esp?'<div class="alerta" style="background:#FDECEA;color:#B42318;border-color:#B42318"><b>⏸ PAUSADA: esperando repuesto.</b> '+esc(esp.repuesto)+' · '+esc(esp.donde)+
@@ -667,7 +668,7 @@ function detalle(){
     (cierra?'<button class="ok" onclick="guardar(true)">Cerrar OT</button>':'')+
     (termina?'<button class="ok" onclick="guardar(\'listo\')">Terminé: enviar a cierre</button>':'')+
     '<button class="sec" onclick="volver()">Volver</button></div>'+
-    (termina?'<p class="dato" style="margin-top:8px">Cuando termines, completá todo y tocá <b>Terminé: enviar a cierre</b>. Nicolás o Gustavo la revisan y la cierran.</p>':'');
+    (S.usuario.rol!=='Administrador'?'<p class="dato" style="margin-top:8px">Cuando termines, completá todo y tocá <b>Cerrar OT</b>. A Nicolás le llega el aviso para controlarla.</p>':'');
   $('app').innerHTML = html;
   $('causa').value = o.causa || '';
   pintarTecs(); pintarReps();
@@ -718,8 +719,13 @@ function guardar(cerrar){
     return llamar('guardarOT', S.token, d, cerrar);
   }).then(function(t){
     aviso(t);
-    if (cerrar) volver(); else abrirOT(S.ot.numero);
+    if (cerrar === true && S.usuario.rol !== 'Administrador')
+      ofrecerWAvarios([{ label:'📲 Avisar a Nicolás que la cerré', texto:txtCierre(S.ot.numero, S.ot.codigo||S.ot.equipo, $('trab')?$('trab').value:'') }], volver);
+    else if (cerrar) volver(); else abrirOT(S.ot.numero);
   }).catch(function(){});
+}
+function txtCierre(n, eq, trab){
+  return 'Mantenimiento CDS: '+S.usuario.nombre+' cerró la '+n+(eq?' · '+eq:'')+(trab?'. Se hizo: '+String(trab).trim().slice(0,160):'')+'. Para controlar: '+URL_APP+'?ot='+encodeURIComponent(n);
 }
 function confirmarCierre(){
   // Confirmación en pantalla sin cuadros de diálogo del navegador
@@ -835,6 +841,7 @@ function guardarTareaUI(cerrar){
     });
     var mp = /Pedido (PED-\d+)/.exec(S.ot.origen||'');
     if (cerrar && mp && S.ot.solicito) lista.push({ label:'📲 Avisar a '+S.ot.solicito+' (pidió)', texto:txtSolicitante(S.ot.solicito, 'Tu pedido '+mp[1]+(S.ot.lugar?' ('+S.ot.lugar+')':'')+' quedó resuelto.'+($('ttra')&&$('ttra').value?' Se hizo: '+$('ttra').value.trim()+'.':'')) });
+    if (cerrar && S.usuario.rol !== 'Administrador') lista.push({ label:'📲 Avisar a Nicolás que la cerré', texto:txtCierre(nro, $('teq')?$('teq').value||$('tlug').value:'', $('ttra')?$('ttra').value:'') });
     if (lista.length) ofrecerWAvarios(lista, volver); else volver();
   }).catch(function(){});
 }
@@ -1029,7 +1036,18 @@ function soltarAg(ev, quien, dia){
   guardarProg(o.numero, dia, as);
 }
 function guardarProg(n, dia, as){
-  llamar('programarOT', S.token, n, dia, as).then(function(m){ aviso(m,'ok'); cerrarModal(); T.ots=null; if (T.tab==='agenda') tAgenda(); else tablero(T.tab); });
+  llamar('programarOT', S.token, n, dia, as).then(function(r){
+    var msg = typeof r === 'string' ? r : r.msg; aviso(msg,'ok'); cerrarModal(); T.ots=null;
+    var luego = function(){ if (T.tab==='agenda') tAgenda(); else tablero(T.tab); };
+    var av = (r && r.avisar) || [];
+    if (!av.length){ luego(); return; }
+    var cuando = !r.fecha ? 'sin día fijo' : (r.fecha===ahora().slice(0,10) ? 'para HOY' : 'para el '+diaAg(r.fecha));
+    ofrecerWAvarios(av.map(function(nom){
+      var esMtto = (S.tecnicos||[]).some(function(t){ return t.nombre===nom; }), pn = esMtto ? nom.split(' ')[0] : nom;
+      var otros = r.todos.filter(function(x){ return x!==nom; });
+      return { label:'📲 Avisar a '+nom, texto:'Mantenimiento CDS: '+pn+', tenés la '+n+' '+cuando+' · '+r.codigo+' · '+r.descripcion+(otros.length?' (con '+otros.join(', ')+')':'')+'. Abrila: '+URL_APP+'?ot='+encodeURIComponent(n) };
+    }), luego);
+  });
 }
 function programarUI(n){
   var o = AG.d && AG.d.ots.filter(function(x){ return x.numero===n; })[0];
@@ -1109,7 +1127,7 @@ function tResumen(){
       kp(k.checklistsHoy+' / '+k.equiposConChecklist,'Checklists de operarios hoy',0,'checklists')+
       kp(d.mant.cArr.hechos+' / '+d.mant.cArr.total,'Checklists de arranque hoy',d.mant.cArr.pendientes>0&&new Date().getHours()>=10,'mant')+
       kp(d.mant.cMd.hechos+' / '+d.mant.cMd.total,'Checklists de medio día hoy',d.mant.cMd.pendientes>0&&new Date().getHours()>=15,'mant')+kp(k.noHabilitadosHoy,'No habilitados hoy',k.noHabilitadosHoy>0,'nohab')+
-      kp(k.abiertasMes,'OT abiertas en el mes',0,'abiertasMes')+kp(k.cerradasMes,'OT cerradas en el mes',0,'cerradasMes')+kp(fmtN(k.hhMes),'Horas hombre del mes',0,'hh')+
+      kp(d.porControlar,'OT cerradas a controlar',d.porControlar>0,'controlar')+kp(k.abiertasMes,'OT abiertas en el mes',0,'abiertasMes')+kp(k.cerradasMes,'OT cerradas en el mes',0,'cerradasMes')+kp(fmtN(k.hhMes),'Horas hombre del mes',0,'hh')+
       kp(fmtN(k.horasParadaMes),'Horas de parada del mes',0,'parada')+kp(k.tareasMes,'Tareas spot del mes',0,'tareas')+
       kp(k.prevVencidos,'Services vencidos (hoy)',k.prevVencidos>0,'prevVenc')+kp(k.prevProximos,'Services próximos (hoy)',0,'prevProx')+
       kp(fmtN(k.litrosMes),'Litros de combustible del mes',0,'litros')+'</div>'+
@@ -1135,7 +1153,7 @@ function irKPI(k){
   var f = { estado:'todas', tipo:'', q:'', desde:'', hasta:'', campo:'apertura', extra:'' };
   var ot = { abiertas:{estado:'Abierta'}, encurso:{estado:'En curso'}, abiertasMes:{desde:d1,hasta:d2},
     cerradasMes:{estado:'Cerrada',campo:'cierre',desde:d1,hasta:d2}, hh:{desde:d1,hasta:d2,extra:'hh'},
-    parada:{desde:d1,hasta:d2,extra:'parada'}, tareas:{tipo:'Tarea excepcional',campo:'trabajo',desde:d1,hasta:d2} };
+    parada:{desde:d1,hasta:d2,extra:'parada'}, controlar:{estado:'Cerrada',extra:'controlar'}, tareas:{tipo:'Tarea excepcional',campo:'trabajo',desde:d1,hasta:d2} };
   if (ot[k]){ Object.keys(ot[k]).forEach(function(x){ f[x]=ot[k][x]; }); T.f=f; T.ots=null; tablero('ot'); return; }
   if (k==='prevVenc' || k==='prevProx'){ P.sv='estado'; P.f={ q:'', estado:(k==='prevVenc'?'Vencido':'Próximo'), plan:'' }; P.items=null; tablero('plan'); return; }
   if (k==='litros'){ C2.tipo='mes'; C2.ref=m; C2.d=null; tablero('consumos'); return; }
@@ -1156,7 +1174,7 @@ function tOT(){
       '<div><label for="fti">Tipo</label><select id="fti"><option value="">Todos</option>'+Object.keys(tipos).sort().map(function(t){ return '<option'+(f.tipo===t?' selected':'')+'>'+esc(t)+'</option>'; }).join('')+'</select></div>'+
       '<div><label for="fca">Fechas por</label><select id="fca">'+[['apertura','Apertura'],['cierre','Cierre'],['trabajo','Inicio del trabajo']].map(function(x){ return '<option value="'+x[0]+'"'+(f.campo===x[0]?' selected':'')+'>'+x[1]+'</option>'; }).join('')+'</select></div>'+
       '<div><label for="fde">Desde</label><input id="fde" type="date" value="'+esc(f.desde)+'"></div><div><label for="fha">Hasta</label><input id="fha" type="date" value="'+esc(f.hasta)+'"></div>'+
-      '<div><label for="fex">Mostrar</label><select id="fex">'+[['','Todas'],['hh','Con horas hombre'],['parada','Con parada (histórico)'],['detenidos','Equipo detenido ahora'],['sinasig','Activas sin asignar']].map(function(x){ return '<option value="'+x[0]+'"'+(f.extra===x[0]?' selected':'')+'>'+x[1]+'</option>'; }).join('')+'</select></div>'+
+      '<div><label for="fex">Mostrar</label><select id="fex">'+[['','Todas'],['hh','Con horas hombre'],['parada','Con parada (histórico)'],['detenidos','Equipo detenido ahora'],['sinasig','Activas sin asignar'],['controlar','Cerradas a controlar']].map(function(x){ return '<option value="'+x[0]+'"'+(f.extra===x[0]?' selected':'')+'>'+x[1]+'</option>'; }).join('')+'</select></div>'+
       '<div style="flex:1;min-width:200px"><label for="fq">Buscar</label><input id="fq" placeholder="Número, equipo, lugar, texto, persona" value="'+esc(f.q)+'"></div>'+
       '<button class="sec chico" onclick="T.ots=null;tOT()">Actualizar</button></div><div id="otres" class="dato" style="color:var(--gris);margin-bottom:6px"></div><div class="scroll" id="ottabla"></div>';
     ['fes','fti','fca','fde','fha','fex'].forEach(function(id){ $(id).onchange = filtrarOT; }); $('fq').oninput = filtrarOT;
@@ -1178,6 +1196,7 @@ function filtrarOT(){
     if (f.extra==='parada' && o.detenido!=='Sí') return false;
     if (f.extra==='detenidos' && !o.sigueDetenido) return false;
     if (f.extra==='sinasig' && !(o.activa && !o.asignado)) return false;
+    if (f.extra==='controlar' && !o.porControlar) return false;
     if (q && [o.numero,o.codigo,o.equipo,o.descripcion,o.abrio,o.asignado,o.cerro,o.trabajo].join(' ').toLowerCase().indexOf(q)<0) return false;
     return true;
   });
@@ -1192,7 +1211,7 @@ function filtrarOT(){
       var hhTxt = o.activa ? (Number(o.hhViva) ? '<b>'+esc(fmtN(o.hhViva))+'</b><div style="font-size:11px;color:var(--gris)">'+(o.estado==='Pausada'?'pausada':'sigue corriendo')+'</div>' : '')
         : esc(o.hh?fmtN(o.hh):'');
       return '<tr class="clic" onclick="verOT(\''+esc(o.numero)+'\')"><td style="white-space:nowrap"><b>'+esc(o.numero)+'</b></td><td style="white-space:nowrap">'+esc(o.fecha)+'</td><td>'+esc(o.equipo)+(o.sigueDetenido?' <span class="est Fuera">detenido</span>':'')+'</td>'+
-        '<td>'+esc(o.tipo)+'</td><td>'+esc(o.prioridad)+'</td><td><span class="est '+esc(o.estado.split(' ')[0])+'">'+esc(o.estado)+'</span>'+(o.paraCerrar?'<div style="margin-top:3px"><span class="est Operativo">para cerrar</span></div>':'')+'</td>'+
+        '<td>'+esc(o.tipo)+'</td><td>'+esc(o.prioridad)+'</td><td><span class="est '+esc(o.estado.split(' ')[0])+'">'+esc(o.estado)+'</span>'+(o.paraCerrar?'<div style="margin-top:3px"><span class="est Operativo">para cerrar</span></div>':'')+(o.porControlar?'<div style="margin-top:3px"><span class="est Abierta">a controlar</span></div>':'')+'</td>'+
         '<td>'+(o.asignado?esc(o.asignado):(o.activa?'<span class="est Abierta">sin asignar</span>':'—'))+'</td>'+
         '<td class="num">'+hhTxt+'</td><td class="num">'+parada+'</td><td>'+esc(o.descripcion.slice(0,110))+(o.descripcion.length>110?'…':'')+'</td></tr>';
     }).join('') || '<tr><td colspan="10" class="vacio">No hay OT con esos filtros.</td></tr>')+'</table>';
@@ -1223,7 +1242,8 @@ function revisarNovedades(){
   if (!S.token || !S.usuario || S.usuario.rol !== 'Administrador'){ clearInterval(_adm.t); _adm.t=null; return; }
   llamarSilencioso('novedadesAdmin', S.token, _adm.desde).then(function(r){
     _adm.desde = r.ahora;
-    var hay = r.pedidos.length || r.checklists.length;
+    r.cierres = r.cierres || [];
+    var hay = r.pedidos.length || r.checklists.length || r.cierres.length;
     if (hay){ sonar(); mostrarNovedades(r); }
     actualizarPantalla(hay);
   }).catch(function(){});
@@ -1242,6 +1262,8 @@ function mostrarNovedades(r){
     document.body.appendChild(box); box._items=[]; }
   var hora = ahora().slice(11,16);
   r.pedidos.forEach(function(p){ box._items.unshift('<div style="padding:6px 0;border-bottom:1px solid #e5e7eb"><b>🏢 '+esc(p.numero)+'</b>'+(p.urgente?' <span style="color:#B42318;font-weight:700">URGENTE</span>':'')+' · '+esc(p.lugar)+'<div class="dato" style="margin:2px 0 0">'+esc(p.solicitante)+': '+esc(p.descripcion)+' · '+hora+'</div></div>'); });
+  r.cierres.forEach(function(c){ box._items.unshift('<div style="padding:6px 0;border-bottom:1px solid #e5e7eb;cursor:pointer" onclick="verOT(\''+esc(c.numero)+'\')"><b>🔒 '+esc(c.numero)+'</b> · '+esc(c.codigo)+' · cerrada por '+esc(c.cerro)+
+    ' · <span style="color:#B54708;font-weight:700">a controlar</span><div class="dato" style="margin:2px 0 0">'+esc(c.trabajo)+'</div></div>'); });
   r.checklists.forEach(function(c){ var col = c.resultado==='No habilitado'?'#B42318':(/observ/i.test(c.resultado)?'#B54708':'#067647');
     box._items.unshift('<div style="padding:6px 0;border-bottom:1px solid #e5e7eb"><b>✓ '+esc(c.codigo)+'</b> · <span style="color:'+col+';font-weight:700">'+esc(c.resultado)+'</span>'+(c.ot?' · '+esc(c.ot):'')+'<div class="dato" style="margin:2px 0 0">'+esc(c.operador)+' · '+hora+'</div></div>'); });
   box._items = box._items.slice(0,15);
@@ -1339,6 +1361,7 @@ function verOT(n){
       '<div class="dato" style="margin-top:8px">'+esc(o.tipo)+(o.prioridad?' · Prioridad '+esc(o.prioridad):'')+(o.origen?' · Origen: '+esc(o.origen):'')+'</div>'+
       '<div class="dato">Abrió '+esc(o.abrio)+' el '+esc(o.fecha)+(o.cerro?' · Cerró '+esc(o.cerro)+' el '+esc(o.cierre):'')+'</div>'+
       (o.sigueDetenido?'<div class="dato" style="color:var(--rojo)"><b>Equipo detenido desde '+esc(o.desdeParada||'—')+'</b>'+(o.paradaViva!==''?' · lleva '+esc(fmtN(o.paradaViva))+' h':'')+'</div>':'')+
+      (o.controlada?'<div class="dato" style="color:var(--verde)">✔ Controlada por '+esc(o.controlada)+'</div>':(o.porControlar?'<div class="dato" style="color:var(--ambar)"><b>Cerrada por '+esc(o.cerro)+': falta que la controles.</b></div>':''))+
       (o.activa&&Number(o.hhViva)?'<div class="dato">Horas hombre hasta ahora: <b>'+esc(fmtN(o.hhViva))+'</b>'+(o.estado==='Pausada'?' (pausada: no suman)':' (siguen sumando hasta que se pause o se cierre)')+'</div>':'')+
       (o.sigueDetenido&&o.paraCerrar?'<div class="dato">El técnico la terminó: la parada sigue contando hasta que se cierre la OT.</div>':'')+
       (!o.activa&&(o.hh||o.parada)?'<div class="dato">Horas hombre: '+esc(fmtN(o.hh))+(o.parada?' · Horas de parada: '+esc(fmtN(o.parada)):'')+'</div>':'')+
@@ -1349,6 +1372,7 @@ function verOT(n){
       (o.observaciones?'<h3>Observaciones e historial</h3><div class="dato" style="white-space:pre-wrap">'+esc(o.observaciones)+'</div>':'')+
       '<h3>Acciones</h3><div class="grid2">'+
       (activa?'<div><label>Asignación y día</label><button class="prim chico" onclick="programarUI(\''+esc(o.numero)+'\')">📅 '+(o.asignado?esc(o.asignado):'Sin asignar')+' · '+(o.programada?esc(diaAg(o.programada)):'sin día')+'</button></div>':'')+
+      (o.porControlar?'<div><label>&nbsp;</label><button class="ok" onclick="accionOT(\''+esc(o.numero)+'\',\'controlar\')">✔ Marcar como controlada</button></div>':'')+
       (!activa?'<div><label>&nbsp;</label><button class="sec" onclick="accionOT(\''+esc(o.numero)+'\',\'reabrir\')">Reabrir OT</button></div>':'')+
       (o.estado==='Abierta'||o.estado==='En curso'?'<div><label>&nbsp;</label><button class="sec" onclick="formRepuesto(\''+esc(o.numero)+'\',\'tablero\')">📦 Pedido de repuesto (pausa la OT)</button></div>':'')+
       (o.estado==='Abierta'||o.estado==='En curso'?'<div><label for="mpau">Pausar (motivo opcional)</label><div style="display:flex;gap:8px"><input id="mpau" placeholder="Ej.: entra una urgencia"><button class="sec chico" onclick="accionOT(\''+esc(o.numero)+'\',\'pausar\',$(\'mpau\').value)">⏸ Pausar</button></div></div>':'')+
