@@ -325,30 +325,63 @@ function ingresar(){
     var ini = s.ini; delete s.ini;
     S.token = s.token; S.usuario = s;
     try { localStorage.setItem('cds_usr', id); } catch(e){}
-    if ($('recordar') && $('recordar').checked) llamarSilencioso('crearRecordar', s.token).then(function(llave){ try { localStorage.setItem('cds_rec', llave); } catch(e){} }).catch(function(){});
+    if ($('recordar') && $('recordar').checked) llamarSilencioso('crearRecordar', s.token).then(function(llave){ try { localStorage.setItem('cds_rec', llave); } catch(e){} guardarSes(); guardarIni(); }).catch(function(){});
     inicio(ini);
   });
 }
 function llaveRecordada(){ try { return localStorage.getItem('cds_rec') || ''; } catch(e){ return ''; } }
+/* Ingreso instantáneo con usuario recordado: se muestra al toque la última pantalla guardada en este equipo
+   (sesión + datos) y en segundo plano se traen los datos frescos. Si la sesión venció, se renueva sola con la llave. */
+function leerLS(k){ try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch(e){ return null; } }
+function guardarSes(){ if (!llaveRecordada() || !S.token) return; try { localStorage.setItem('cds_ses', JSON.stringify({ token:S.token, usuario:S.usuario })); } catch(e){} }
+function guardarIni(){
+  if (!llaveRecordada() || !S.usuario || !S.equipos) return;
+  try { localStorage.setItem('cds_ini', JSON.stringify({ usuario:S.usuario, equipos:S.equipos, tecnicos:S.tecnicos, personal:S.personal, ots:S.ots, checklists:S.checklists,
+    plantillas:S.plantillas, medioDia:S.medioDia, pedidos:S.pedidos })); } catch(e){}
+}
+function aplicarIni(d){
+  S.equipos=d.equipos; S.tecnicos=d.tecnicos; S.personal=d.personal||[]; S.ots=d.ots; S.checklists=d.checklists; S.plantillas=d.plantillas||null; S.medioDia=d.medioDia||[]; S.pedidos=d.pedidos||[];
+  if (d.usuario && d.usuario.rol){ S.usuario.rol = d.usuario.rol; S.usuario.nombre = d.usuario.nombre; }
+}
+/* Datos frescos que llegan después de mostrar la pantalla guardada: se repinta solo si sigue en el inicio. */
+function refrescarIni(d){
+  aplicarIni(d); guardarIni();
+  $('quien').textContent = S.usuario.nombre + ' · ' + S.usuario.rol;
+  if ($('inicioLista')) listado();
+}
 /* Al abrir el sistema: si esta PC tiene un usuario recordado, entra directo. */
 function arrancar(){
   var llave = llaveRecordada();
   if (!llave){ pantallaIngreso(); return; }
+  var g = leerLS('cds_ses'), ini = leerLS('cds_ini');
+  if (g && g.token && g.usuario && ini && ini.usuario && ini.usuario.id === g.usuario.id){
+    S.token = g.token; S.usuario = g.usuario; inicio(ini);
+    llamarSilencioso('datosIniciales', g.token).then(refrescarIni).catch(function(e){
+      var t = (e && e.message) || String(e);
+      if (t.indexOf('SESION_VENCIDA') < 0) return;           // sin conexión u otro error: queda la pantalla guardada
+      llamarSilencioso('entrarRecordado', llave, true).then(function(s){
+        if (!s){ olvidarEsteEquipo(); cerrarSesion(); return; }
+        var d = s.ini; delete s.ini; S.token = s.token; S.usuario = s; guardarSes(); refrescarIni(d);
+      }).catch(function(){});
+    });
+    return;
+  }
   $('app').innerHTML = '<div class="tarjeta"><div class="dato">Ingresando…</div></div>';
   llamarSilencioso('entrarRecordado', llave, true).then(function(s){
-    if (!s){ try { localStorage.removeItem('cds_rec'); } catch(e){} pantallaIngreso(); return; }
+    if (!s){ olvidarEsteEquipo(); pantallaIngreso(); return; }
     var ini = s.ini; delete s.ini;
-    S.token = s.token; S.usuario = s; inicio(ini);
+    S.token = s.token; S.usuario = s; guardarSes(); inicio(ini);
   }).catch(function(){ pantallaIngreso(); });
 }
-function salir(){ var ll=llaveRecordada(); if (ll){ try { localStorage.removeItem('cds_rec'); } catch(e){} llamarSilencioso('olvidarRecordado', ll).catch(function(){}); } cerrarSesion(); }
-function cerrarSesion(reentrar){ S.token=null; S.usuario=null; if (_adm.t){ clearInterval(_adm.t); _adm.t=null; } var b=document.getElementById('novedades'); if (b) b.remove(); if (reentrar) arrancar(); else pantallaIngreso(); }
+function olvidarEsteEquipo(){ try { ['cds_rec','cds_ses','cds_ini'].forEach(function(k){ localStorage.removeItem(k); }); } catch(e){} }
+function salir(){ var ll=llaveRecordada(); olvidarEsteEquipo(); if (ll) llamarSilencioso('olvidarRecordado', ll).catch(function(){}); cerrarSesion(); }
+function cerrarSesion(reentrar){ try { localStorage.removeItem('cds_ses'); } catch(e){} S.token=null; S.usuario=null; if (_adm.t){ clearInterval(_adm.t); _adm.t=null; } var b=document.getElementById('novedades'); if (b) b.remove(); if (reentrar) arrancar(); else pantallaIngreso(); }
 
 /* ---------- Inicio ---------- */
 function inicio(ini){
   vigilarAdmin();
   (ini ? Promise.resolve(ini) : llamar('datosIniciales', S.token)).then(function(d){
-    S.equipos=d.equipos; S.tecnicos=d.tecnicos; S.personal=d.personal||[]; S.ots=d.ots; S.checklists=d.checklists; S.plantillas=d.plantillas||null; S.medioDia=d.medioDia||[]; S.pedidos=d.pedidos||[];
+    aplicarIni(d); guardarIni();
     $('btnSalir').classList.remove('oculto');
     $('quien').textContent = S.usuario.nombre + ' · ' + S.usuario.rol;
     if (S.qrOT && STAFF.indexOf(S.usuario.rol) >= 0){
