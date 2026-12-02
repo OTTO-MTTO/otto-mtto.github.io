@@ -279,7 +279,7 @@ function llamar(fn){
     var fin = function(){ listo = true; clearTimeout(tReintento); clearTimeout(tCorte); cargando(false); };
     var enviar = function(){
       intento++;
-      var r = google.script.run.withSuccessHandler(function(x){ if (listo) return; fin(); ok(x); })
+      var r = google.script.run.withSuccessHandler(function(x){ if (listo) return; fin(); if (!lectura && fn.indexOf('marcar')!==0) DET = {}; ok(x); })
         .withFailureHandler(function(e){
           if (listo) return; fin();
           manejarError(e, mal);
@@ -460,6 +460,7 @@ function listado(){
   if (staff) filtrar();
   avisoOTs();
   vigilarOTs();
+  precargarOTs();
 }
 
 /* Aviso en la app al mecánico: OT que le asignaron y todavía no vio. */
@@ -643,11 +644,35 @@ function guardarNueva(){
 }
 
 /* ---------- Detalle / cierre ---------- */
+/* Detalle de OT ya traído: se muestra al instante y se actualiza por detrás (si no se empezó a escribir). */
+var DET = {}, _tocado = false;
+document.addEventListener('input', function(){ _tocado = true; }, true);
+function mostrarOT(o){
+  o = JSON.parse(JSON.stringify(o));
+  S.ot = o; if (!o.tecnicos.length) o.tecnicos = [];
+  if (o.tipo==='Tarea excepcional'){ if (!o.inicioTrabajo && o.estado!=='Cerrada') o.inicioTrabajo = ahora(); formTarea(); } else detalle();
+  _tocado = false;
+}
 function abrirOT(n){
   $('app').classList.remove('ancho');
   var nv = (S.ots||[]).filter(function(o){ return o.numero===n && o.nueva; });
   if (nv.length){ nv[0].nueva=false; llamarSilencioso('marcarOTsVistas', S.token, [n]).catch(function(){}); }
-  llamar('obtenerOT', S.token, n).then(function(o){ S.ot=o; if(!o.tecnicos.length) o.tecnicos=[]; if (o.tipo==='Tarea excepcional'){ if (!o.inicioTrabajo && o.estado!=='Cerrada') o.inicioTrabajo = ahora(); formTarea(); } else detalle(); });
+  var c = DET[n];
+  if (c) mostrarOT(c);
+  (c ? llamarSilencioso : llamar)('obtenerOT', S.token, n).then(function(o){
+    var antes = c ? JSON.stringify(c) : ''; DET[n] = o;
+    if (!c) mostrarOT(o);
+    else if (JSON.stringify(o) !== antes && S.ot && S.ot.numero === n && !_tocado && !$('modal')) mostrarOT(o);
+  }).catch(function(){});
+}
+/* En el inicio, trae por detrás el detalle de las OT del día del mecánico para que se abran sin espera. */
+function precargarOTs(){
+  if (!S.usuario || STAFF.indexOf(S.usuario.rol) < 0) return;
+  var hoyI = ahora().slice(0,10);
+  var l = (S.ots||[]).filter(function(o){ return !DET[o.numero] && (o.nueva || (listaNombres(o.asignado).indexOf(S.usuario.nombre)>=0 && (!o.programada || o.programada<=hoyI))); }).slice(0,6);
+  var sig = function(i){ if (i >= l.length || !S.token) return;
+    llamarSilencioso('obtenerOT', S.token, l[i].numero).then(function(o){ DET[l[i].numero] = o; }).catch(function(){}).then(function(){ sig(i+1); }); };
+  setTimeout(function(){ sig(0); }, 1200);
 }
 function detalle(){
   var o = S.ot, cierra = ['Técnico','Supervisor','Administrador'].indexOf(S.usuario.rol) >= 0, termina = false;
@@ -1125,7 +1150,9 @@ function programarUI(n){
   var o = AG.d && AG.d.ots.filter(function(x){ return x.numero===n; })[0];
   if (o && o.clase==='check'){
     modal('<h2 style="margin:0">☀ Checklist de medio día · '+esc(o.codigo)+'</h2><div class="dato" style="margin:6px 0">'+esc(o.equipo)+'</div>'+
-      (o.estado==='Cerrada' ? '<div class="dato" style="color:var(--verde)"><b>✅ Hecho</b>'+(o.hechoPor?' por '+esc(o.hechoPor):'')+(o.checklist?' · '+esc(o.checklist):'')+'</div><div class="acciones"><button class="sec" onclick="cerrarModal()">Cerrar</button></div>' :
+      (o.estado==='Cerrada' ? '<div class="dato" style="color:var(--verde)"><b>✅ Hecho</b>'+(o.hechoPor?' por '+esc(o.hechoPor):'')+(o.checklist?' · '+esc(o.checklist):'')+'</div>'+
+        (o.checklist?'<div class="acciones"><button class="sec" onclick="cerrarModal();T.cl=null;verCl(\''+esc(o.checklist)+'\',\''+esc(o.fecha0)+'\')">Ver el checklist</button></div>':'')+
+        (o.checklist?htmlAnularCl(o.checklist, ''):'')+'<div class="acciones"><button class="sec" onclick="cerrarModal()">Cerrar</button></div>' :
       '<label for="pgf">Día</label><input id="pgf" type="date" value="'+esc(o.fecha0)+'">'+
       '<label for="pasig_q">¿Quién lo hace? <span style="font-weight:normal">(podés elegir varias personas)</span></label>'+selPersonasHTML('pasig', o.asignados)+
       '<div class="acciones"><button class="prim" onclick="guardarCheck(AG.d.ots.filter(function(x){return x.numero===\''+esc(n)+'\';})[0],$(\'pgf\').value,_selp.pasig)">Guardar y avisar</button>'+
@@ -1612,9 +1639,9 @@ function filtrarCl(){
         '<td>'+esc(r.operador)+'</td><td><span class="est '+cl+'">'+esc(r.resultado)+'</span></td><td class="num">'+(r.fallas||'')+'</td><td style="white-space:nowrap">'+esc(r.ot)+'</td></tr>';
     }).join('') || '<tr><td colspan="7" class="vacio">No hay checklists con esos filtros.</td></tr>')+'</table>';
 }
-function verCl(n){
+function verCl(n, dia){
   var r = T.cl && T.cl.registros.filter(function(x){ return x.numero===n; })[0];
-  if (!r){ llamar('adminChecklists', S.token, ahora().slice(0,10)).then(function(d){ T.cl = d; if (d.registros.some(function(x){ return x.numero===n; })) verCl(n); }); return; }
+  if (!r){ llamar('adminChecklists', S.token, dia || ahora().slice(0,10)).then(function(d){ T.cl = d; if (d.registros.some(function(x){ return x.numero===n; })) verCl(n); }); return; }
   modal('<div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><h2 style="margin:0">'+esc(r.numero)+' · '+esc(r.codigo)+'</h2><span class="est '+(r.resultado==='No habilitado'?'No':(r.resultado==='Habilitado'?'Operativo':'Abierta'))+'">'+esc(r.resultado)+'</span></div>'+
     '<div class="dato" style="margin-top:8px">'+esc(r.equipo)+' · Formulario '+esc(r.plantilla)+'</div>'+
     '<div class="dato">'+esc(r.operador)+' · '+esc(r.fecha)+(r.lectura?' · Lectura '+esc(r.lectura):'')+'</div>'+
@@ -1622,7 +1649,21 @@ function verCl(n){
     (r.observaciones?'<h3>Observaciones</h3><div class="dato" style="white-space:pre-wrap">'+esc(r.observaciones)+'</div>':'')+
     (r.foto?'<div class="dato" style="margin-top:8px">'+linkFoto(r.foto,'📷 Ver foto')+'</div>':'')+
     '<div class="acciones" style="grid-template-columns:1fr 1fr">'+(r.ot?'<button class="prim" onclick="cerrarModal();verOT(\''+esc(r.ot)+'\')">Ver '+esc(r.ot)+'</button>':'<span></span>')+
-    '<button class="sec" onclick="cerrarModal()">Cerrar ventana</button></div>');
+    '<button class="sec" onclick="cerrarModal()">Cerrar ventana</button></div>'+
+    (r.resultado!=='Anulado' && S.usuario.rol==='Administrador' ? htmlAnularCl(r.numero, r.ot) : '<div class="dato" style="margin-top:8px;color:var(--gris)">Este checklist está anulado: no cuenta como hecho.</div>'));
+}
+/* Solo Administradores: anular un checklist marcado por error (vuelve a quedar pendiente para planificar). */
+function htmlAnularCl(n, ot){
+  return '<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:var(--rojo)">↩ Anular este checklist (se cargó por error)</summary>'+
+    '<label for="anm">Motivo</label><input id="anm" placeholder="Ej.: lo marcaron sin hacerlo / equipo equivocado">'+
+    (ot?'<label class="check"><input type="checkbox" id="anot" checked> Anular también la '+esc(ot)+' si nadie la empezó</label>':'')+
+    '<p class="dato" style="color:var(--gris)">El checklist queda anulado (no se borra) y deja de contar como hecho. Si era de medio día, vuelve a pendiente en la planificación.</p>'+
+    '<div class="acciones"><button class="prim" style="background:var(--rojo);border-color:var(--rojo)" onclick="anularCl(\''+esc(n)+'\')">Anular checklist</button></div></details>';
+}
+function anularCl(n){
+  llamar('adminAnularChecklist', S.token, n, $('anm').value.trim(), $('anot') ? $('anot').checked : false).then(function(m){
+    aviso(m,'ok'); cerrarModal(); T.cl=null; T.ots=null; tablero(T.tab||'resumen');
+  });
 }
 function tFormularios(){
   var cargar = T.it ? Promise.resolve(T.it) : llamar('adminItems', S.token);
