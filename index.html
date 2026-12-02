@@ -1826,13 +1826,15 @@ function verServicio(cod, id){
     var admin = S.usuario.rol==='Administrador' && $('app').classList.contains('ancho');
     modal('<h2 style="margin:0 0 4px">'+esc(cod)+' · '+esc(d.servicio.nombre)+'</h2>'+
       (x?'<div class="dato">'+esc(x.equipo)+' · <span class="est '+esc(x.estado.split(' ')[0])+'">'+esc(x.estado)+'</span></div><div class="dato">'+esc(textoVence(x))+'</div>'+
-        '<div class="dato" style="color:var(--gris)">Último service: '+(x.ultimoFecha?esc(fechaCorta(x.ultimoFecha))+(x.ultimaLectura!==''?' · '+esc(fmtN(x.ultimaLectura))+' '+esc(x.unidad):''):'sin cargar')+
+        '<div class="dato" style="color:var(--gris)">Último service: '+(x.ultimoFecha?esc(fechaCorta(x.ultimoFecha))+(x.ultimaLectura!==''?' · '+esc(fmtN(x.ultimaLectura))+' '+esc(x.unidad):''):(x.ultimaLectura!==''?esc(fmtN(x.ultimaLectura))+' '+esc(x.unidad)+' (falta la fecha)':'sin cargar'))+
         (x.lecturaActual!==''?' · Lectura actual: '+esc(fmtN(x.lecturaActual)):'')+(x.ritmo?' · Uso promedio: '+esc(fmtN(x.ritmo))+' '+esc(x.unidad)+'/día':'')+'</div>':'')+
       '<h3>Tareas ('+d.tareas.length+')</h3><div style="max-height:260px;overflow:auto">'+d.tareas.map(function(t){ return '<div class="cl"><span>'+esc(t.tarea)+(t.detalle?' · <span style="color:var(--gris)">'+esc(t.detalle)+'</span>':'')+'</span><span style="white-space:nowrap">'+esc(t.cantidad?t.cantidad+' '+t.um:'')+'</span></div>'; }).join('')+'</div>'+
       '<h3>Kit de repuestos ('+d.kit.length+')</h3>'+(d.kit.length?d.kit.map(function(k){ return '<div class="cl"><span>'+esc(k.descripcion)+(k.codigo?' · <b>'+esc(k.codigo)+'</b>':' · <span style="color:var(--ambar)">sin código NetSuite</span>')+'</span><span style="white-space:nowrap">'+esc(fmtN(k.cantidad))+' '+esc(k.unidad)+'</span></div>'; }).join(''):'<div class="dato">Este service no lleva repuestos.</div>')+
-      (admin && x?'<h3>Cargar último service realizado</h3><div class="barra"><div><label for="usf">Fecha</label><input id="usf" type="date" value="'+esc(x.ultimoFecha||'')+'"></div>'+
+      (admin && x?'<h3>Corregir último service realizado</h3><div class="barra"><div><label for="usf">Fecha'+((x.unidad==='km'||x.unidad==='h')?' (si no se sabe, vacía)':'')+'</label><input id="usf" type="date" value="'+esc(x.ultimoFecha||'')+'"></div>'+
         ((x.unidad==='km'||x.unidad==='h')?'<div><label for="usl">Lectura ('+esc(x.unidad)+')</label><input id="usl" inputmode="decimal" value="'+esc(x.ultimaLectura)+'"></div>':'')+
-        '<button class="prim chico" onclick="guardarUltimo(\''+esc(cod)+'\',\''+esc(id)+'\')">Guardar</button></div><div class="dato" style="color:var(--gris)">Pone al día también los services menores que entran en este.</div>':'')+
+        '<button class="prim chico" onclick="guardarUltimo(\''+esc(cod)+'\',\''+esc(id)+'\')">Guardar</button></div><div class="dato" style="color:var(--gris)">Pone al día también los services menores que entran en este.</div>'+
+        ((x.unidad==='km'||x.unidad==='h')?'<h3>Corregir lectura actual del equipo</h3><div class="barra"><div><label for="ucl">Lectura actual ('+esc(x.unidad)+')</label><input id="ucl" inputmode="decimal" value="'+esc(x.lecturaActual!==''?String(x.lecturaActual).replace('.',','):'')+'"></div>'+
+          '<button class="sec chico" onclick="corregirLectura(\''+esc(cod)+'\')">Guardar</button></div><div class="dato" style="color:var(--gris)">Para corregir una lectura mal cargada. En horas, el último número es el decimal: 51013 o 5101,3 es lo mismo.</div>':''):'')+
       (admin && x && x.ot ? '<h3>'+esc(x.ot.numero)+' · '+(x.ot.asignado?'asignada a '+esc(x.ot.asignado):'<span style="color:var(--ambar)">sin asignar</span>')+'</h3><div class="barra"><div style="flex:1"><label for="sasig">Asignar a</label><select id="sasig"><option value="">Sin asignar</option>'+
         S.tecnicos.map(function(t){ return '<option value="'+esc(t.nombre)+'"'+(t.nombre===x.ot.asignado?' selected':'')+'>'+esc(tecLbl(t))+'</option>'; }).join('')+'</select></div>'+
         '<button class="prim chico" onclick="asignarDesdePlan(\''+esc(x.ot.numero)+'\')">Guardar</button></div>' : '')+
@@ -1852,13 +1854,71 @@ function guardarUltimo(cod, id){
   llamar('adminRegistrarService', S.token, cod, id, $('usf').value, $('usl')?$('usl').value:'').then(function(t){ aviso(t); cerrarModal(); P.items=null; tPlan(); });
 }
 
+function corregirLectura(cod){
+  llamar('adminCorregirLectura', S.token, cod, $('ucl').value).then(function(t){ aviso(t); cerrarModal(); P.items=null; tPlan(); }).catch(function(){});
+}
+/* ---------- Datos que faltan del plan: preguntas concretas, bien por bien ---------- */
+var GRUPOS_FALTA = [['lectura','Lectura actual del equipo'],['service','Último service sin cargar'],['fecha','Falta la fecha del último service'],['patente','Patente o número de serie'],['sinplan','Equipos con contador sin plan preventivo']];
+function tFaltan(){
+  $('tbp').innerHTML = '<div class="vacio">Cargando…</div>';
+  llamar('adminFaltantesPlan', S.token).then(function(d){
+    P.falt = d.items;
+    var n = d.items.filter(function(x){ return x.tipo!=='sinplan'; }).length;
+    var html = '<div class="dato" style="margin-bottom:8px">'+(n ? '<b>'+n+' datos para completar.</b> Respondé lo que sepas; lo que no, queda acá para después. Cada respuesta se guarda sola y recalcula el plan.' : 'No falta ningún dato del plan preventivo.')+'</div>';
+    GRUPOS_FALTA.forEach(function(g){
+      var l = []; d.items.forEach(function(x,i){ if (x.tipo===g[0]) l.push(i); });
+      if (!l.length) return;
+      html += '<h3>'+esc(g[1])+' ('+l.length+')</h3><div class="tarjeta" style="padding:4px 14px">'+l.map(filaFalta).join('')+'</div>';
+    });
+    $('tbp').innerHTML = html;
+  }).catch(function(){});
+}
+function filaFalta(i){
+  var x = P.falt[i], u = x.unidadEq==='Km' ? 'km' : 'h';
+  var c = '<div class="cl" id="ff'+i+'" style="display:block;padding:10px 0"><div><b>'+esc(x.pregunta)+'</b></div>'+
+    '<div class="dato" style="color:var(--gris)">'+esc(x.equipo)+(x.lecturaActual!==''&&x.lecturaActual!==undefined?' · Lectura actual: '+esc(fmtN(x.lecturaActual))+' '+u:'')+'</div><div class="barra" style="margin-top:6px">';
+  if (x.tipo==='lectura') c += '<div><input id="fv'+i+'" inputmode="decimal" placeholder="'+(u==='km'?'km':'horas: todos los números (el último es el decimal)')+'"></div>';
+  else if (x.tipo==='fecha') c += '<div><input id="ffd'+i+'" type="date"></div>';
+  else if (x.tipo==='service') c += '<div><label for="ffs'+i+'">Service</label><select id="ffs'+i+'">'+x.servicios.map(function(sv){ return '<option value="'+esc(sv.id)+'"'+(sv.id===x.id?' selected':'')+'>'+esc(sv.nombre)+'</option>'; }).join('')+'</select></div>'+
+    '<div><label for="ffd'+i+'">Fecha'+((x.unidad==='km'||x.unidad==='h')?' (si se sabe)':'')+'</label><input id="ffd'+i+'" type="date"></div>'+
+    ((x.unidad==='km'||x.unidad==='h')?'<div><label for="fv'+i+'">Lectura ('+esc(x.unidad)+')</label><input id="fv'+i+'" inputmode="decimal"></div>':'');
+  else if (x.tipo==='patente') c += '<div><input id="fv'+i+'" placeholder="'+esc(x.actual||'')+'"></div>';
+  else return c+'<span class="dato">Revisá el tipo del equipo en Equipos o avisá a quien administra OTTO.</span></div></div>';
+  return c+'<button class="prim chico" onclick="responderFalta('+i+')">Guardar</button></div></div>';
+}
+function responderFalta(i){
+  var x = P.falt[i], v = $('fv'+i) ? $('fv'+i).value : '', f = $('ffd'+i) ? $('ffd'+i).value : '', pr;
+  if (x.tipo==='lectura') pr = llamar('adminCorregirLectura', S.token, x.codigo, v);
+  else if (x.tipo==='fecha'){ if (!f){ aviso('Elegí la fecha.','err'); return; } pr = llamar('adminRegistrarService', S.token, x.codigo, x.id, f, x.lectura); }
+  else if (x.tipo==='service') pr = llamar('adminRegistrarService', S.token, x.codigo, $('ffs'+i).value, f, v);
+  else pr = llamar('adminDatoEquipo', S.token, x.codigo, v);
+  pr.then(function(t){ aviso(t); P.items = null; var el = $('ff'+i); if (el) el.innerHTML = '<div class="dato">✅ '+esc(t)+'</div>'; }).catch(function(){});
+}
+/* ---------- Horómetro: el último número es el decimal ---------- */
+var LEC_EQ = { lec:function(){ return $('eq') && $('eq').value; }, lec2:function(){ return S.ot && S.ot.codigo; }, cllec:function(){ return S.cl && S.cl.codigo; },
+  cbl:function(){ return $('cbeq') && $('cbeq').value; }, colec:function(){ return $('coeq') && $('coeq').value; } };
+function pistaHoras(i){
+  var cod = LEC_EQ[i.id] && LEC_EQ[i.id](), e = (S.equipos||[]).filter(function(x){ return x.codigo===cod; })[0];
+  var p = $('ph_'+i.id);
+  if (!p){ p = document.createElement('div'); p.id = 'ph_'+i.id; p.className = 'dato'; p.style.color = 'var(--gris)'; i.insertAdjacentElement('afterend', p); }
+  if (i.dataset.ini === undefined) i.dataset.ini = i.value;
+  var t = i.value.trim();
+  if (!e || e.unidad!=='Horas'){ p.innerHTML = ''; return; }
+  if (/^\d{2,}$/.test(t) && t !== i.dataset.ini) p.innerHTML = 'Se guarda como <b>'+t.slice(0,-1)+','+t.slice(-1)+' horas</b>. El último número del horómetro es el decimal.';
+  else p.innerHTML = t ? '' : 'Cargá todos los números del horómetro, también el último (es el decimal).';
+}
+document.addEventListener('input', function(ev){ if (ev.target && LEC_EQ[ev.target.id]) pistaHoras(ev.target); });
+document.addEventListener('focusin', function(ev){ if (ev.target && LEC_EQ[ev.target.id]) pistaHoras(ev.target); });
+
 /* ---------- Tablero: Plan preventivo ---------- */
 var P = { sv:'calendario', vista:'semana', ref:'', items:null, f:{ q:'', estado:'', plan:'' }, adm:null, plan:'', serv:'' };
 function tPlan(){
   $('tb').innerHTML = '<div class="subtabs"><button class="'+(P.sv==='calendario'?'act':'')+'" onclick="P.sv=\'calendario\';tPlan()">Calendario</button>'+
     '<button class="'+(P.sv==='estado'?'act':'')+'" onclick="P.sv=\'estado\';tPlan()">Estado por equipo</button>'+
-    '<button class="'+(P.sv==='kits'?'act':'')+'" onclick="P.sv=\'kits\';tPlan()">Services y kits</button></div><div id="tbp"></div>';
+    '<button class="'+(P.sv==='kits'?'act':'')+'" onclick="P.sv=\'kits\';tPlan()">Services y kits</button>'+
+    '<button class="'+(P.sv==='faltan'?'act':'')+'" onclick="P.sv=\'faltan\';tPlan()">Datos que faltan</button></div><div id="tbp"></div>';
   if (P.sv==='kits') return tKits();
+  if (P.sv==='faltan') return tFaltan();
   var cargar = P.items ? Promise.resolve(P.items) : llamar('planPreventivo', S.token).then(function(d){ return d.items; });
   cargar.then(function(items){ P.items = items; if (P.sv==='estado') tEstadoPlan(); else tCalendario(); });
 }
@@ -1945,7 +2005,8 @@ function filtrarPlan(){
   $('pres').innerHTML = '<b>'+l.length+' services</b> · Tocá una fila para ver tareas y kit, cargar el último service o abrir la OT.';
   $('ptabla').innerHTML = '<table class="tabla"><tr><th>Equipo</th><th>Service</th><th>Último service</th><th class="num">Lectura actual</th><th>Próximo</th><th>Estado</th><th>OT</th></tr>'+
     (l.slice(0,600).map(function(x){
-      var ult = x.ultimoFecha ? fechaCorta(x.ultimoFecha)+(x.ultimaLectura!==''?' · '+fmtN(x.ultimaLectura):'') : '<span style="color:var(--ambar)">sin cargar</span>';
+      var ult = x.ultimoFecha ? fechaCorta(x.ultimoFecha)+(x.ultimaLectura!==''?' · '+fmtN(x.ultimaLectura):'') :
+        (x.ultimaLectura!=='' ? fmtN(x.ultimaLectura)+' '+esc(x.unidad)+' · <span style="color:var(--ambar)">falta la fecha</span>' : '<span style="color:var(--ambar)">sin cargar</span>');
       var prox = (x.unidad==='km'||x.unidad==='h') ? (x.proxima?fmtN(x.proxima)+' '+x.unidad:'—')+(x.fecha?' · '+fechaCorta(x.fecha):'') : fechaCorta(x.fecha);
       return '<tr class="clic" onclick="verServicio(\''+esc(x.codigo)+'\',\''+esc(x.id)+'\')"><td><b>'+esc(x.codigo)+'</b> '+esc(x.equipo)+'</td><td>'+esc(x.servicio)+(x.calendario?'':' <span class="dato" style="color:var(--gris)">(checklist)</span>')+'</td>'+
         '<td>'+ult+'</td><td class="num">'+esc(x.lecturaActual!==''?fmtN(x.lecturaActual):'—')+'</td><td>'+esc(prox)+(x.estimado?' *':'')+'</td>'+
