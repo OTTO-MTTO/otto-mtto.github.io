@@ -63,7 +63,8 @@
   .agcel{vertical-align:top;padding:6px;border-bottom:1px solid #EEF1F4;border-right:1px solid #F3F6F9;min-width:130px;height:64px}
   .agcel.hoy{background:#F7FAFD} .agcel.sobre{background:#FFF6E0;outline:2px dashed #E8B04A}
   .agc{background:#fff;border:1px solid #D5DCE3;border-left:4px solid var(--azul);border-radius:8px;padding:5px 7px;margin-bottom:6px;cursor:pointer;box-shadow:0 1px 2px rgba(16,50,78,.06)}
-  .agc.alta{border-left-color:#E8890C} .agc.atrasada{border-left-color:var(--rojo);background:#FFF5F4} .agc.hecha{border-left-color:var(--verde);opacity:.7;cursor:default}
+  .agc.alta{border-left-color:#E8890C} .agc.mdchk{border-left-color:#E8B04A;background:#FFFBEF}
+  .seg2{display:flex;gap:8px;margin-bottom:6px} .agc.atrasada{border-left-color:var(--rojo);background:#FFF5F4} .agc.hecha{border-left-color:var(--verde);opacity:.7;cursor:default}
   .agn{display:flex;justify-content:space-between;gap:4px} .age{font-weight:700;color:var(--azul)} .agd{color:var(--gris);font-size:12px;line-height:1.25}
   .agtot{text-align:center;color:var(--gris);padding:6px} .agpend{display:grid;gap:10px;margin:4px 0 12px;background:#FBFAF7;border:1px solid #E2E7EC;border-radius:12px;padding:10px 12px}
   .agfila{display:flex;flex-wrap:wrap;gap:8px} .agfila .agc{width:190px;margin:0}
@@ -441,9 +442,12 @@ function listado(){
       .sort(function(a,b){ return a.programada<b.programada?-1:1; });
     var proximas = (S.ots||[]).filter(function(o){ return listaNombres(o.asignado).indexOf(S.usuario.nombre)>=0 && o.programada>hoyI; })
       .sort(function(a,b){ return a.programada<b.programada?-1:1; });
-    if (miDia.length || proximas.length){
-      html += '<h3>📅 Mi día ('+miDia.length+')</h3><div class="tarjeta" style="padding:4px 14px">'+
-        (miDia.length?miDia.map(function(o){ return '<div class="cl" style="display:block;cursor:pointer" onclick="abrirOT(\''+esc(o.numero)+'\')"><div style="display:flex;justify-content:space-between;gap:8px"><span><b>'+esc(o.numero)+'</b> · '+esc(o.equipo||o.codigo)+'</span>'+
+    var misMD = (S.medioDia||[]).filter(function(x){ return listaNombres(x.asignado).indexOf(S.usuario.nombre)>=0; });
+    if (miDia.length || proximas.length || misMD.length){
+      html += '<h3>📅 Mi día ('+(miDia.length+misMD.filter(function(x){ return x.estado!=='Hecho'; }).length)+')</h3><div class="tarjeta" style="padding:4px 14px">'+
+        misMD.map(function(x){ return '<div class="cl" style="display:block;cursor:pointer" onclick="medioDiaHoy()"><div style="display:flex;justify-content:space-between;gap:8px"><span><b>☀ Medio día</b> · '+esc(x.codigo)+' · '+esc(x.equipo)+'</span>'+
+          '<span class="chip" style="'+(x.estado==='Hecho'?'background:#E3F1E8;color:var(--verde)':'background:#FFF6E0;color:#8A5A00')+'">'+(x.estado==='Hecho'?'Hecho':'Pendiente')+'</span></div></div>'; }).join('')+
+        (miDia.length||misMD.length?miDia.map(function(o){ return '<div class="cl" style="display:block;cursor:pointer" onclick="abrirOT(\''+esc(o.numero)+'\')"><div style="display:flex;justify-content:space-between;gap:8px"><span><b>'+esc(o.numero)+'</b> · '+esc(o.equipo||o.codigo)+'</span>'+
           '<span class="est '+esc(o.estado.split(' ')[0])+'">'+esc(o.estado)+'</span></div><div class="dato" style="margin:2px 0 0">'+esc(o.descripcion.split('\n')[0].slice(0,90))+'</div>'+
           (o.programada<hoyI?'<div class="dato" style="margin:2px 0 0;color:var(--rojo)"><b>Atrasada: era para el '+esc(diaAg(o.programada))+'</b></div>':'')+'</div>'; }).join('') : '<div class="vacio" style="padding:12px">No tenés trabajos programados para hoy.</div>')+
         (proximas.length?'<div class="dato" style="color:var(--gris);margin:8px 0 6px">Próximos: '+proximas.slice(0,6).map(function(o){ return esc(diaAg(o.programada))+' '+esc(o.numero); }).join(' · ')+'</div>':'')+'</div>';
@@ -460,8 +464,15 @@ function listado(){
 
 /* Aviso en la app al mecánico: OT que le asignaron y todavía no vio. */
 function avisoOTs(){
-  var nov = (S.ots||[]).filter(function(o){ return o.nueva; });
-  if (!nov.length || $('modal')) { avisoPedidos(); return; }
+  var nov = (S.ots||[]).filter(function(o){ return o.nueva; }), mdN = (S.medioDia||[]).filter(function(x){ return x.nueva; });
+  if ((!nov.length && !mdN.length) || $('modal')) { avisoPedidos(); return; }
+  if (!nov.length){
+    try { if (navigator.vibrate) navigator.vibrate([200,100,200]); } catch(e){}
+    modal('<h2 style="margin:0 0 8px">☀ Tenés checklist de medio día hoy</h2>'+mdN.map(function(x){
+        return '<div class="cl" style="display:block"><b>'+esc(x.codigo)+'</b> · '+esc(x.equipo)+(listaNombres(x.asignado).length>1?'<div class="dato" style="margin:2px 0 0">Con '+esc(listaNombres(x.asignado).filter(function(n){ return n!==S.usuario.nombre; }).join(', '))+'</div>':'')+'</div>';
+      }).join('')+'<div class="acciones"><button class="prim" onclick="vistoMD(true)">Hacerlo ahora</button><button class="sec" onclick="vistoMD()">Entendido</button></div>');
+    return;
+  }
   try { if (navigator.vibrate) navigator.vibrate([200,100,200]); } catch(e){}
   modal('<h2 style="margin:0 0 8px">🔧 '+(nov.length>1?'Tenés '+nov.length+' OT nuevas o con día cambiado':'Tenés una OT nueva o con día cambiado')+'</h2>'+nov.map(function(o){
       return '<div class="cl" style="display:block;cursor:pointer" onclick="vistoOTs(\''+esc(o.numero)+'\')"><div style="display:flex;justify-content:space-between;gap:8px"><span><b>'+esc(o.numero)+'</b> · '+esc(o.equipo||o.codigo)+'</span><span class="chip">'+esc(o.prioridad)+'</span></div>'+
@@ -469,11 +480,17 @@ function avisoOTs(){
         '<div class="dato" style="margin:4px 0 0">'+esc(o.tipo)+' · '+esc(o.descripcion).slice(0,110)+'</div></div>';
     }).join('')+'<div class="acciones"><button class="prim" onclick="vistoOTs()">Entendido</button></div>');
 }
+function vistoMD(hacer){
+  var cods = (S.medioDia||[]).filter(function(x){ return x.nueva; }).map(function(x){ x.nueva=false; return x.codigo; });
+  cerrarModal();
+  if (cods.length) llamarSilencioso('marcarMDVistos', S.token, cods).catch(function(){});
+  if (hacer) medioDiaHoy(); else avisoOTs();
+}
 function vistoOTs(abrir){
   var nums = (S.ots||[]).filter(function(o){ return o.nueva; }).map(function(o){ o.nueva=false; return o.numero; });
   cerrarModal();
   if (nums.length) llamarSilencioso('marcarOTsVistas', S.token, nums).catch(function(){});
-  if (abrir) abrirOT(abrir); else avisoPedidos();
+  if (abrir) abrirOT(abrir); else avisoOTs();   // sigue con el aviso de medio día o de pedidos
 }
 /* Mientras la app está abierta en el inicio, cada 3 minutos se fija si le asignaron algo nuevo. */
 var _vig = null;
@@ -630,7 +647,7 @@ function abrirOT(n){
   $('app').classList.remove('ancho');
   var nv = (S.ots||[]).filter(function(o){ return o.numero===n && o.nueva; });
   if (nv.length){ nv[0].nueva=false; llamarSilencioso('marcarOTsVistas', S.token, [n]).catch(function(){}); }
-  llamar('obtenerOT', S.token, n).then(function(o){ S.ot=o; if(!o.tecnicos.length) o.tecnicos=[]; if (o.tipo==='Tarea excepcional') formTarea(); else detalle(); });
+  llamar('obtenerOT', S.token, n).then(function(o){ S.ot=o; if(!o.tecnicos.length) o.tecnicos=[]; if (o.tipo==='Tarea excepcional'){ if (!o.inicioTrabajo && o.estado!=='Cerrada') o.inicioTrabajo = ahora(); formTarea(); } else detalle(); });
 }
 function detalle(){
   var o = S.ot, cierra = ['Técnico','Supervisor','Administrador'].indexOf(S.usuario.rol) >= 0, termina = false;
@@ -942,7 +959,7 @@ function medioDiaHoy(){
   if (!l.length){ nuevoChecklist('', 'mediodia'); aviso('Hoy no hay bienes planificados para medio día. Podés elegir cualquiera.'); return; }
   $('app').innerHTML = '<h2>Medio día · hoy</h2><div class="dato" style="color:var(--gris);margin-top:-6px">Bienes que tienen que venir al medio día</div>'+
     '<div class="tarjeta" style="padding:4px 14px">'+l.map(function(x){
-      return '<div class="cl" style="align-items:center"><span><b>'+esc(x.codigo)+'</b> · '+esc(x.equipo)+(x.realizo?'<br><small>'+esc(x.realizo)+' · '+esc(x.checklist)+'</small>':'')+'</span>'+
+      return '<div class="cl" style="align-items:center"><span><b>'+esc(x.codigo)+'</b> · '+esc(x.equipo)+(x.realizo?'<br><small>'+esc(x.realizo)+' · '+esc(x.checklist)+'</small>':(x.asignado?'<br><small>Lo hace: '+esc(x.asignado)+'</small>':''))+'</span>'+
         (x.estado==='Hecho'?'<span class="est Hecho">Hecho</span>':'<button class="prim chico" onclick="nuevoChecklist(\''+esc(x.codigo)+'\',\'mediodia\')">Hacer</button>')+'</div>';
     }).join('')+'</div><div class="acciones"><button class="sec" onclick="nuevoChecklist(\'\',\'mediodia\')">Otro bien</button><button class="sec" onclick="listado()">Volver</button></div>';
 }
@@ -999,6 +1016,12 @@ function tAgenda(){
   llamar('planificacion', S.token, AG.desde, 6).then(function(d){ AG.d = d; pintarAgenda(); });
 }
 function tarjetaAg(o, quien){
+  if (o.clase==='check'){
+    var c2 = 'mdchk'+(o.estado==='Cerrada'?' hecha':(o.atrasada?' atrasada':''));
+    return '<div class="agc '+c2+'" draggable="'+(o.estado!=='Cerrada')+'" ondragstart="AG.drag={n:\''+esc(o.numero)+'\',de:\''+esc(quien||'')+'\'}" onclick="programarUI(\''+esc(o.numero)+'\')" title="Checklist de medio día · '+esc(o.equipo)+'">'+
+      '<div class="agn"><b>☀ Medio día</b><span>'+(o.estado==='Cerrada'?'✅':'')+'</span></div><div class="age">'+esc(o.codigo)+'</div><div class="agd">'+esc(o.equipo.slice(0,40))+
+      (o.atrasada?' · era para el '+esc(diaAg(o.fecha0)):'')+(o.estado==='Cerrada'&&o.hechoPor?' · hizo '+esc(o.hechoPor.split(' ')[0]):'')+'</div></div>';
+  }
   var cls = o.estado==='Cerrada' ? 'hecha' : (o.atrasada ? 'atrasada' : (o.prioridad==='Alta' ? 'alta' : ''));
   return '<div class="agc '+cls+'" draggable="'+(o.estado!=='Cerrada')+'" ondragstart="AG.drag={n:\''+esc(o.numero)+'\',de:\''+esc(quien||'')+'\'}" onclick="programarUI(\''+esc(o.numero)+'\')" title="'+esc(o.descripcion)+'">'+
     '<div class="agn"><b>'+esc(o.numero)+'</b><span>'+(o.estado==='Cerrada'?'✅':(o.estado==='Pausada'?'⏸':(o.estado==='En curso'?'▶':'')))+(o.detenido?' ⛔':'')+'</span></div>'+
@@ -1009,7 +1032,7 @@ function pintarAgenda(){
   var d = AG.d, filas = d.tecnicos.slice(), activas = d.ots.filter(function(o){ return o.estado!=='Cerrada'; });
   d.ots.forEach(function(o){ o.asignados.forEach(function(n){ if (filas.indexOf(n)<0) filas.push(n); }); });
   filas.push('');
-  var sinProg = activas.filter(function(o){ return !o.programada; }), atras = activas.filter(function(o){ return o.atrasada; });
+  var sinProg = activas.filter(function(o){ return !o.programada && o.clase!=='check'; }), atras = activas.filter(function(o){ return o.atrasada; });
   var celda = function(quien, dia){
     var l = d.ots.filter(function(o){ return o.programada===dia && (quien ? o.asignados.indexOf(quien)>=0 : !o.asignados.length); });
     return '<td class="agcel'+(dia===d.hoy?' hoy':'')+'" ondragover="event.preventDefault();this.classList.add(\'sobre\')" ondragleave="this.classList.remove(\'sobre\')" ondrop="soltarAg(event,\''+esc(quien)+'\',\''+dia+'\')">'+
@@ -1018,6 +1041,7 @@ function pintarAgenda(){
   var carga = function(quien, dia){ return d.ots.filter(function(o){ return o.programada===dia && o.asignados.indexOf(quien)>=0 && o.estado!=='Cerrada'; }).length; };
   $('tb').innerHTML =
     '<div class="barra"><button class="sec chico" onclick="moverSemana(-1)">◀ Semana anterior</button><button class="sec chico" onclick="AG.desde=\'\';tAgenda()">Esta semana</button>'+
+    '<button class="prim chico" onclick="agregarAlDia()">+ Agregar tarea spot o checklist</button>'+
     '<button class="sec chico" onclick="moverSemana(1)">Semana siguiente ▶</button><div><label for="agd">Ir a</label><input id="agd" type="date" value="'+esc(AG.desde)+'" onchange="AG.desde=lunesDe(this.value);tAgenda()"></div>'+
     '<span class="dato" style="color:var(--gris)">Arrastrá una OT para cambiarle el día o la persona. Tocala para programarla con más de una persona.</span></div>'+
     ((sinProg.length||atras.length)?'<div class="agpend">'+
@@ -1025,32 +1049,90 @@ function pintarAgenda(){
       (sinProg.length?'<div><div class="mlab">📥 Sin programar ('+sinProg.length+') · arrastralas a un día o tocalas</div><div class="agfila">'+sinProg.map(function(o){ return tarjetaAg(o, o.asignados[0]||''); }).join('')+'</div></div>':'')+'</div>':'')+
     '<div class="scroll"><table class="agtab"><tr><th>Persona</th>'+d.dias.map(function(x){ return '<th class="'+(x===d.hoy?'hoy':'')+'">'+diaAg(x)+(x===d.hoy?' · hoy':'')+'</th>'; }).join('')+'</tr>'+
     filas.map(function(q){ return '<tr><th class="agper">'+(q?esc(q):'<span style="color:var(--gris)">Sin asignar</span>')+'</th>'+d.dias.map(function(x){ return celda(q,x); }).join('')+'</tr>'; }).join('')+
-    '<tr><th class="agper" style="font-weight:400;color:var(--gris)">OT del día</th>'+d.dias.map(function(x){ var n = activas.filter(function(o){ return o.programada===x; }).length; return '<td class="agtot">'+(n?n+' OT':'—')+'</td>'; }).join('')+'</tr>'+
+    '<tr><th class="agper" style="font-weight:400;color:var(--gris)">Pendientes del día</th>'+d.dias.map(function(x){ var n = activas.filter(function(o){ return o.programada===x; }).length; return '<td class="agtot">'+(n?n+' tarea'+(n===1?'':'s'):'—')+'</td>'; }).join('')+'</tr>'+
     '</table></div>';
+}
+/* Nicolás arma el día: tarea spot o checklists de medio día, con fecha y personas. */
+var AGN = { tipo:'spot', cods:[] };
+function agregarAlDia(tipo){
+  AGN.tipo = tipo || AGN.tipo || 'spot';
+  var hoyI = ahora().slice(0,10), dia = (AG.d && AG.d.dias.indexOf(hoyI) >= 0) ? hoyI : (AG.d ? AG.d.dias[0] : hoyI);
+  var eqs = (S.equipos||[]).filter(function(e){ return e.tipo!=='Inmueble'; });
+  modal('<h2 style="margin:0 0 8px">Agregar al día</h2>'+
+    '<div class="seg2"><button class="'+(AGN.tipo==='spot'?'prim':'sec')+' chico" onclick="agregarAlDia(\'spot\')">🔧 Tarea spot</button>'+
+    '<button class="'+(AGN.tipo==='mediodia'?'prim':'sec')+' chico" onclick="agregarAlDia(\'mediodia\')">☀ Checklist de medio día</button></div>'+
+    '<label for="agf">Día</label><input id="agf" type="date" value="'+esc(dia)+'">'+
+    '<label for="pasig_q">¿Quién lo hace? <span style="font-weight:normal">(podés elegir varias personas)</span></label>'+selPersonasHTML('pasig', [])+
+    (AGN.tipo==='spot' ?
+      '<label for="agl">Lugar / sector</label><input id="agl" placeholder="Ej.: oficina de administración, portón de ingreso">'+
+      '<label for="age">Equipo o inmueble (si corresponde)</label><select id="age"><option value="">Ninguno (otro lugar)</option>'+opcionesEquipos('').replace('<option value="">Elegí el equipo o inmueble</option>','')+'</select>'+
+      '<label for="agd2">¿Qué hay que hacer?</label><textarea id="agd2" placeholder="Ej.: cambio de focos en la oficina de Operaciones"></textarea>'+
+      '<div class="fila"><div><label for="ags">¿Quién lo pidió?</label><input id="ags" placeholder="Nombre y sector"></div>'+
+      '<div><label for="agp">Prioridad</label><select id="agp"><option>Media</option><option>Alta</option><option>Baja</option></select></div></div>'
+    :
+      '<label for="agq">Equipos que vienen al medio día</label><input id="agq" type="search" placeholder="🔎 Buscá por código o nombre" oninput="pintarEqAg()">'+
+      '<div class="selp-lista" id="agl2"></div>')+
+    '<div class="acciones"><button class="prim" onclick="guardarAgregar()">Guardar y avisar</button><button class="sec" onclick="cerrarModal()">Cancelar</button></div>');
+  selPintar('pasig');
+  if (AGN.tipo==='mediodia'){ AGN.cods = []; pintarEqAg(); }
+}
+function pintarEqAg(){
+  var q = selNorm($('agq') ? $('agq').value : '');
+  var eqs = (S.equipos||[]).filter(function(e){ return e.tipo!=='Inmueble' && (!q || selNorm(e.codigo+' '+e.nombre).indexOf(q)>=0); });
+  $('agl2').innerHTML = eqs.map(function(e){ var on = AGN.cods.indexOf(e.codigo)>=0;
+    return '<label class="selp-op'+(on?' on':'')+'"><input type="checkbox"'+(on?' checked':'')+' onchange="tocarEqAg(\''+esc(e.codigo)+'\',this.checked)"><span><b>'+esc(e.codigo)+'</b> · '+esc(e.nombre)+'</span></label>'; }).join('') ||
+    '<div class="dato" style="padding:10px">No hay equipos con ese nombre.</div>';
+}
+function tocarEqAg(c, on){ var i = AGN.cods.indexOf(c); if (on && i<0) AGN.cods.push(c); if (!on && i>=0) AGN.cods.splice(i,1); }
+function guardarAgregar(){
+  var d = { tipo:AGN.tipo, fecha:$('agf').value, asignados:_selp.pasig.slice() };
+  if (AGN.tipo==='spot'){ d.lugar=$('agl').value.trim(); d.codigo=$('age').value; d.descripcion=$('agd2').value.trim(); d.solicito=$('ags').value.trim(); d.prioridad=$('agp').value; }
+  else d.codigos = AGN.cods.slice();
+  llamar('crearDesdePlan', S.token, d).then(function(r){ cerrarModal(); trasProgramar(r, r.numero||''); });
 }
 function soltarAg(ev, quien, dia){
   ev.preventDefault(); var dr = AG.drag; AG.drag = null; if (!dr) return;
   var o = AG.d.ots.filter(function(x){ return x.numero===dr.n; })[0]; if (!o) return;
   var as = o.asignados.slice();
   if (quien !== dr.de){ if (dr.de) as = as.filter(function(x){ return x!==dr.de; }); if (quien && as.indexOf(quien)<0) as.push(quien); if (!quien) as = []; }
-  guardarProg(o.numero, dia, as);
+  if (o.clase==='check') guardarCheck(o, dia, as); else guardarProg(o.numero, dia, as);
+}
+function guardarCheck(o, dia, as){
+  llamar('programarCheck', S.token, o.fecha0, o.codigo, dia, as).then(function(r){ cerrarModal(); trasProgramar(r, o.codigo); });
+}
+/* Después de programar: aviso por WhatsApp desde el teléfono de Nicolás (respaldo del automático). */
+function trasProgramar(r, ref){
+  aviso(r.msg,'ok'); T.ots=null;
+  var luego = function(){ if (T.tab==='agenda') tAgenda(); else tablero(T.tab); };
+  var av = (r && r.avisar) || [];
+  if (!av.length){ luego(); return; }
+  var cuando = !r.fecha ? 'sin día fijo' : (r.fecha===ahora().slice(0,10) ? 'para HOY' : 'para el '+diaAg(r.fecha));
+  ofrecerWAvarios(av.map(function(nom){
+    var esMtto = (S.tecnicos||[]).some(function(t){ return t.nombre===nom; }), pn = esMtto ? nom.split(' ')[0] : nom;
+    var otros = (r.todos||[]).filter(function(x){ return x!==nom; });
+    var que = r.clase==='check' ? 'el '+r.descripcion+' de '+r.codigo : (r.numero ? 'la tarea spot '+r.numero : 'la '+ref)+' · '+r.codigo+' · '+r.descripcion;
+    return { label:'📲 Avisar a '+nom, texto:'Mantenimiento CDS: '+pn+', tenés '+que+' '+cuando+(otros.length?' (con '+otros.join(', ')+')':'')+'. Abrí OTTO: '+URL_APP+(r.clase==='check'?'':'?ot='+encodeURIComponent(r.numero||ref)) };
+  }), luego);
 }
 function guardarProg(n, dia, as){
   llamar('programarOT', S.token, n, dia, as).then(function(r){
-    var msg = typeof r === 'string' ? r : r.msg; aviso(msg,'ok'); cerrarModal(); T.ots=null;
-    var luego = function(){ if (T.tab==='agenda') tAgenda(); else tablero(T.tab); };
-    var av = (r && r.avisar) || [];
-    if (!av.length){ luego(); return; }
-    var cuando = !r.fecha ? 'sin día fijo' : (r.fecha===ahora().slice(0,10) ? 'para HOY' : 'para el '+diaAg(r.fecha));
-    ofrecerWAvarios(av.map(function(nom){
-      var esMtto = (S.tecnicos||[]).some(function(t){ return t.nombre===nom; }), pn = esMtto ? nom.split(' ')[0] : nom;
-      var otros = r.todos.filter(function(x){ return x!==nom; });
-      return { label:'📲 Avisar a '+nom, texto:'Mantenimiento CDS: '+pn+', tenés la '+n+' '+cuando+' · '+r.codigo+' · '+r.descripcion+(otros.length?' (con '+otros.join(', ')+')':'')+'. Abrila: '+URL_APP+'?ot='+encodeURIComponent(n) };
-    }), luego);
+    cerrarModal();
+    if (typeof r === 'string') r = { msg:r, avisar:[] };
+    r.numero = ''; trasProgramar(r, n);
   });
 }
 function programarUI(n){
   var o = AG.d && AG.d.ots.filter(function(x){ return x.numero===n; })[0];
+  if (o && o.clase==='check'){
+    modal('<h2 style="margin:0">☀ Checklist de medio día · '+esc(o.codigo)+'</h2><div class="dato" style="margin:6px 0">'+esc(o.equipo)+'</div>'+
+      (o.estado==='Cerrada' ? '<div class="dato" style="color:var(--verde)"><b>✅ Hecho</b>'+(o.hechoPor?' por '+esc(o.hechoPor):'')+(o.checklist?' · '+esc(o.checklist):'')+'</div><div class="acciones"><button class="sec" onclick="cerrarModal()">Cerrar</button></div>' :
+      '<label for="pgf">Día</label><input id="pgf" type="date" value="'+esc(o.fecha0)+'">'+
+      '<label for="pasig_q">¿Quién lo hace? <span style="font-weight:normal">(podés elegir varias personas)</span></label>'+selPersonasHTML('pasig', o.asignados)+
+      '<div class="acciones"><button class="prim" onclick="guardarCheck(AG.d.ots.filter(function(x){return x.numero===\''+esc(n)+'\';})[0],$(\'pgf\').value,_selp.pasig)">Guardar y avisar</button>'+
+      '<button class="sec" onclick="guardarCheck(AG.d.ots.filter(function(x){return x.numero===\''+esc(n)+'\';})[0],\'\',[])">Quitar de la planificación</button></div>'));
+    if ($('pasig')) selPintar('pasig');
+    return;
+  }
   if (!o){ var t = (T.ots||[]).filter(function(x){ return x.numero===n; })[0]; if (!t) return;
     o = { numero:t.numero, codigo:t.codigo, equipo:t.equipo, tipo:t.tipo, prioridad:t.prioridad, estado:t.estado, detenido:t.sigueDetenido,
           descripcion:t.descripcion.split('\n')[0], asignados:listaNombres(t.asignado), programada:t.programada||'' }; }
