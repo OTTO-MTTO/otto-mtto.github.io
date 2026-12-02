@@ -1050,7 +1050,7 @@ function tarjetaAg(o, quien){
   var cls = o.estado==='Cerrada' ? 'hecha' : (o.atrasada ? 'atrasada' : (o.prioridad==='Alta' ? 'alta' : ''));
   return '<div class="agc '+cls+'" draggable="'+(o.estado!=='Cerrada')+'" ondragstart="AG.drag={n:\''+esc(o.numero)+'\',de:\''+esc(quien||'')+'\'}" onclick="programarUI(\''+esc(o.numero)+'\')" title="'+esc(o.descripcion)+'">'+
     '<div class="agn"><b>'+esc(o.numero)+'</b><span>'+(o.estado==='Cerrada'?'✅':(o.estado==='Pausada'?'⏸':(o.estado==='En curso'?'▶':'')))+(o.detenido?' ⛔':'')+'</span></div>'+
-    '<div class="age">'+esc(o.codigo||o.equipo)+'</div><div class="agd">'+esc(o.descripcion.slice(0,60))+'</div>'+
+    '<div class="age">'+esc(o.codPat||o.codigo||o.equipo)+'</div><div class="agd">'+esc(o.descripcion.slice(0,60))+'</div>'+
     (o.asignados.length>1?'<div class="agd">👥 '+esc(o.asignados.length)+' personas</div>':'')+'</div>';
 }
 function pintarAgenda(){
@@ -1163,7 +1163,7 @@ function programarUI(n){
   if (!o){ var t = (T.ots||[]).filter(function(x){ return x.numero===n; })[0]; if (!t) return;
     o = { numero:t.numero, codigo:t.codigo, equipo:t.equipo, tipo:t.tipo, prioridad:t.prioridad, estado:t.estado, detenido:t.sigueDetenido,
           descripcion:t.descripcion.split('\n')[0], asignados:listaNombres(t.asignado), programada:t.programada||'' }; }
-  modal('<div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><h2 style="margin:0">'+esc(o.numero)+' · '+esc(o.codigo||o.equipo)+'</h2><span class="est '+esc(o.estado.split(' ')[0])+'">'+esc(o.estado)+'</span></div>'+
+  modal('<div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><h2 style="margin:0">'+esc(o.numero)+' · '+esc(o.codPat||o.codigo||o.equipo)+'</h2><span class="est '+esc(o.estado.split(' ')[0])+'">'+esc(o.estado)+'</span></div>'+
     '<div class="dato" style="margin:8px 0">'+esc(o.tipo)+' · Prioridad '+esc(o.prioridad)+(o.detenido?' · <b style="color:var(--rojo)">equipo detenido</b>':'')+'</div><div class="dato" style="white-space:pre-wrap">'+esc(o.descripcion)+'</div>'+
     (o.estado==='Cerrada' ? '<div class="acciones"><button class="sec" onclick="cerrarModal();verOT(\''+esc(o.numero)+'\')">Ver OT</button></div>' :
     '<label for="pgf">Día programado</label><input id="pgf" type="date" value="'+esc(o.programada)+'">'+
