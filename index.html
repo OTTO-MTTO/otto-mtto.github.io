@@ -941,7 +941,7 @@ function autorizadoJS(e){
 function cartelNoAutorizado(bien, lista, codigo){
   $('clcab').innerHTML = ''; $('clcuerpo').innerHTML = '<div class="noaut"><div class="ico">⛔</div><div class="tit">No estás autorizado a manejar este vehículo / bien</div>'+
     '<div class="bien">'+esc(bien)+'</div>'+(lista&&lista.length?'<div class="quien">Está asignado a: <b>'+esc(lista.join(', '))+'</b></div>':'')+
-    '<div class="que">¿Querés seguir igual? Si seguís, el checklist queda registrado como NO AUTORIZADO y se avisa a Mantenimiento.</div>'+
+    '<div class="que">¿Querés seguir igual? Si seguís, el checklist queda registrado como NO AUTORIZADO en el tablero de Mantenimiento.</div>'+
     (codigo?'<div class="noaut-bot"><button class="noaut-si" onclick="seguirNoAut(\''+esc(codigo).replace(/'/g,"\\'")+'\')">Sí, seguir igual</button><button class="noaut-no" onclick="listado()">No, volver</button></div>':'')+'</div>';
   if (navigator.vibrate) try { navigator.vibrate([200,100,200]); } catch(e){}
 }
@@ -960,7 +960,7 @@ function cargarChecklist(codigo){
     S.cl = p;
     p.items.forEach(function(it){ it.respuesta=''; it.comentario=''; });
     var conLectura = p.unidad==='Km' || p.unidad==='Horas';
-    $('clcab').innerHTML = (S.clNoAut===codigo ? '<div class="alerta" style="background:#C62828;color:#fff">⛔ No estás autorizado para este equipo. El checklist queda registrado como NO AUTORIZADO y se avisa a Mantenimiento.</div>' : '')+
+    $('clcab').innerHTML = (S.clNoAut===codigo ? '<div class="alerta" style="background:#C62828;color:#fff">⛔ No estás autorizado para este equipo. El checklist queda registrado como NO AUTORIZADO.</div>' : '')+
       (p.estado==='Fuera de servicio' ? '<div class="alerta">Este equipo figura FUERA DE SERVICIO. No lo uses hasta que Mantenimiento lo libere.</div>' : '')+
       '<div class="dato" style="margin-top:10px;color:var(--gris)">Formulario: '+esc(p.plantilla)+' · '+p.items.length+' controles</div>'+
       (conLectura ? '<label for="cllec">Lectura actual ('+(p.unidad==='Km'?'km':'horas')+')'+(S.clTipo?' (opcional)':'')+'</label><input id="cllec" inputmode="decimal" placeholder="'+(p.ultimaLectura?'Última cargada: '+esc(p.ultimaLectura):'')+'">' : '');
