@@ -100,6 +100,14 @@
   .res b{display:block;font-size:22px;margin-bottom:6px}
   .res.Habilitado{background:var(--verde)} .res.obs{background:#B26A00} .res.No{background:var(--rojo)}
   .alerta{background:#FBE3E1;color:var(--rojo);border-radius:10px;padding:10px 12px;font-weight:600;margin-top:10px}
+  .noaut{background:#C62828;color:#fff;border-radius:14px;padding:22px 18px;text-align:center;margin-top:12px;box-shadow:0 6px 20px rgba(198,40,40,.35)}
+  .noaut .ico{font-size:44px;line-height:1}
+  .noaut .tit{font-size:21px;font-weight:800;margin-top:8px;text-transform:uppercase;letter-spacing:.5px}
+  .noaut .bien{font-size:17px;font-weight:700;margin-top:10px}
+  .noaut .quien{margin-top:8px;font-size:15px}
+  .noaut .que{margin-top:12px;background:rgba(255,255,255,.15);border-radius:10px;padding:8px;font-weight:600}
+  .visorbanda{background:#E8F1FB;color:#10324E;border:1px solid #B9D3EE;border-radius:10px;padding:10px 12px;font-weight:600;margin:8px 0 10px}
+  body.visor #modal .acciones .prim, body.visor #modal .barra .prim, body.visor #modal button.chico, body.visor #tb .barra button.prim{display:none}
   .progreso{position:sticky;top:68px;z-index:4;background:var(--fondo);padding:6px 0;font-size:13px;font-weight:700;color:var(--gris)}
   .cl{display:flex;justify-content:space-between;gap:8px;font-size:14px;padding:9px 0;border-bottom:1px solid #EEF1F4}
   /* ---- Tablero (PC) ---- */
@@ -300,7 +308,8 @@ function llamar(fn){
 function manejarError(e, mal){
         var t = (e && e.message) || String(e);
         if (t.indexOf('SESION_VENCIDA') >= 0){ if (llaveRecordada()){ aviso('La sesión se renovó. Repetí lo último que hiciste.','err'); cerrarSesion(true); } else { aviso('La sesión venció. Ingresá de nuevo.','err'); cerrarSesion(); } }
-        else aviso(t.replace(/^Error:\s*/,''),'err');
+        else if (t.indexOf('NO_AUTORIZADO:') >= 0 && $('clcuerpo')){ var m = /NO_AUTORIZADO:\s*No estás autorizado a manejar (.*?)\. Está asignado a: (.*?)\. /.exec(t); cartelNoAutorizado(m?m[1]:'', m?m[2].split(', '):[]); }
+        else aviso(t.replace(/^Error:\s*/,'').replace('NO_AUTORIZADO: ',''),'err');
         mal(e);
 }
 
@@ -412,6 +421,11 @@ function listado(){
   var staff = STAFF.indexOf(S.usuario.rol) >= 0;
   $('app').classList.remove('ancho');
   var html = '<div id="inicioLista" style="display:grid;gap:10px">';
+  if (S.usuario.rol === 'Visor'){
+    $('app').innerHTML = '<div class="visorbanda">👁 Usuario de consulta: podés ver el tablero, las órdenes, la planificación y el plan preventivo. No podés cargar ni cambiar nada.</div>'+
+      html+'<button class="ok" onclick="tablero(\'resumen\')">📊 Tablero general</button></div>';
+    return;
+  }
   if (S.usuario.rol === 'Administrador') html += '<button class="ok" onclick="tablero(\'resumen\')">📊 Tablero general</button>';
   if (ABRE.indexOf(S.usuario.rol) >= 0) html += '<button class="prim" onclick="nuevaOT()">+ Nueva Orden de Trabajo</button>';
   if (S.usuario.rol === 'Administrador') html += '<button class="sec" onclick="nuevaTarea()">+ Tarea spot</button>';
@@ -908,10 +922,23 @@ function nuevoChecklist(codigo, tipo){
     '<div class="acciones" id="clvolver"><button class="sec" onclick="listado()">Volver</button></div>';
   if (codigo){ $('cleq').value = codigo; if ($('cleq').value === codigo) cargarChecklist(codigo); else aviso('El equipo '+codigo+' no tiene checklist asignado.','err'); }
 }
+function normN(t){ return String(t||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim(); }
+function autorizadoJS(e){
+  var l = e.autorizados || [];
+  if (!l.length || STAFF.indexOf(S.usuario.rol) >= 0) return true;
+  return l.some(function(x){ return normN(x) === normN(S.usuario.nombre); });
+}
+function cartelNoAutorizado(bien, lista){
+  $('clcab').innerHTML = ''; $('clcuerpo').innerHTML = '<div class="noaut"><div class="ico">⛔</div><div class="tit">No estás autorizado a manejar este vehículo / bien</div>'+
+    '<div class="bien">'+esc(bien)+'</div>'+(lista&&lista.length?'<div class="quien">Está asignado a: <b>'+esc(lista.join(', '))+'</b></div>':'')+
+    '<div class="que">No lo uses. Avisá a tu supervisor o a Mantenimiento.</div></div>';
+  if (navigator.vibrate) try { navigator.vibrate([200,100,200]); } catch(e){}
+}
 function cargarChecklist(codigo){
   $('clcab').innerHTML=''; $('clcuerpo').innerHTML='';
   if (!codigo) return;
   var eqL = (S.equipos||[]).filter(function(x){ return x.codigo===codigo; })[0];
+  if (eqL && !autorizadoJS(eqL)){ cartelNoAutorizado(eqL.codigo+' · '+eqL.nombre, eqL.autorizados); return; }
   var plN = S.clTipo ? TIPOS_CL[S.clTipo][1] : (eqL && eqL.checklist);
   var local = eqL && S.plantillas && S.plantillas[plN];
   (local ? Promise.resolve({ codigo:eqL.codigo, nombre:eqL.nombre, unidad:eqL.unidad, estado:eqL.estado, ultimaLectura:eqL.lectura, plantilla:plN,
@@ -1020,9 +1047,10 @@ function fmtN(n){ return String(Math.round((Number(n)||0)*10)/10).replace('.',',
 function tablero(tab){
   if (tab) T.tab = tab;
   $('app').classList.add('ancho');
+  document.body.classList.toggle('visor', S.usuario && S.usuario.rol === 'Visor');
   var tabs = [['resumen','Resumen'],['agenda','📅 Planificación'],['ot','Órdenes de trabajo'],['pedidos','Pedidos'],['plan','Plan preventivo'],['bienes','Bienes e inmuebles'],['checklist','Checklists'],['consumos','Combustible y consumos'],['avisos','Avisos por mail']];
   $('app').innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:6px 0">Tablero general</h2>'+
-    '<button class="sec chico" onclick="salirTablero()">← Volver a la app</button></div>'+
+    '<button class="sec chico" onclick="salirTablero()">← Volver a la app</button></div>'+(S.usuario.rol==='Visor'?'<div class="visorbanda">👁 Modo consulta: podés ver todo, pero no cargar ni cambiar nada.</div>':'')+
     '<div class="tabs">'+tabs.map(function(t){ return '<button class="'+(t[0]===T.tab?'act':'')+'" onclick="tablero(\''+t[0]+'\')">'+t[1]+'</button>'; }).join('')+'</div><div id="tb"></div>';
   ({ resumen:tResumen, agenda:tAgenda, ot:tOT, pedidos:tPedidos, plan:tPlan, bienes:tBienes, checklist:tItems, consumos:tConsumos, avisos:tAvisos })[T.tab]();
 }
@@ -1486,10 +1514,16 @@ function verOT(n){
       (o.estado==='Abierta'||o.estado==='En curso'?'<div><label>&nbsp;</label><button class="sec" onclick="formRepuesto(\''+esc(o.numero)+'\',\'tablero\')">📦 Pedido de repuesto (pausa la OT)</button></div>':'')+
       (o.estado==='Abierta'||o.estado==='En curso'?'<div><label for="mpau">Pausar (motivo opcional)</label><div style="display:flex;gap:8px"><input id="mpau" placeholder="Ej.: entra una urgencia"><button class="sec chico" onclick="accionOT(\''+esc(o.numero)+'\',\'pausar\',$(\'mpau\').value)">⏸ Pausar</button></div></div>':'')+
       (o.estado==='Pausada'?'<div><label>&nbsp;</label><button class="prim" onclick="accionOT(\''+esc(o.numero)+'\',\'reanudar\')">'+((o.esperas||[]).some(function(e){return e.abierta&&!e.jefatura;})?'✅ Llegó el repuesto: reanudar':'▶ Reanudar OT')+'</button></div>':'')+
+      (activa && /PED-\d+/.test(o.origen||'')?'<div><label for="mped">Volver a pedido (motivo opcional)</label><div style="display:flex;gap:8px"><input id="mped" placeholder="Ej.: asignada por error"><button class="sec chico" onclick="volverAPedido(\''+esc(o.numero)+'\')">↩ Volver a pedido</button></div></div>':'')+
       (o.estado!=='Anulada'?'<div><label for="manu">Anular (motivo)</label><div style="display:flex;gap:8px"><input id="manu" placeholder="Ej.: cargada por error, duplicada"><button class="sec chico" style="color:var(--rojo);border-color:var(--rojo)" onclick="anularOT(\''+esc(o.numero)+'\')">Anular</button></div></div>':'')+
       '</div><div class="acciones" style="grid-template-columns:1fr 1fr">'+(activa?'<button class="prim" onclick="cerrarModal();$(\'app\').classList.remove(\'ancho\');abrirOT(\''+esc(o.numero)+'\')">Cargar avance / cerrar</button>':'<span></span>')+
       '<button class="sec" onclick="cerrarModal()">Cerrar ventana</button></div>');
   });
+}
+function volverAPedido(n){
+  if (volverAPedido.ok !== n){ volverAPedido.ok = n; aviso('La OT se anula y el pedido vuelve a Pendiente. Tocá otra vez para confirmar.'); setTimeout(function(){ volverAPedido.ok=null; },6000); return; }
+  volverAPedido.ok = null;
+  llamar('adminAccionOT', S.token, n, 'aPedido', $('mped').value).then(function(t){ aviso(t); cerrarModal(); T.ots=null; T.ped=null; tablero('pedidos'); }).catch(function(){});
 }
 function anularOT(n){
   if (!$('manu').value.trim()){ aviso('Indicá el motivo de la anulación.','err'); return; }
@@ -1568,11 +1602,13 @@ function editarEquipo(cod){
     '<div><label for="ecri">Criticidad</label><select id="ecri">'+opt([['','Sin definir'],'Alta','Media','Baja'],e.criticidad)+'</select></div>'+
     '<div><label for="euni">Contador</label><select id="euni">'+opt([['Km','Kilómetros'],['Horas','Horas de uso'],['Sin contador','Sin contador']],e.unidad||'Sin contador')+'</select></div>'+
     '<div><label for="ecl">Checklist del operario</label><select id="ecl">'+opt([['','Sin checklist']].concat(T.eq.plantillas),e.checklist)+'</select></div>'+
-    '</div><label for="eobs">Observaciones</label><textarea id="eobs">'+esc(e.observaciones)+'</textarea>'+
+    '</div>'+(e.tipo==='Inmueble'?'':'<label>Personas autorizadas a manejarlo (hacen su checklist)</label><div class="dato" style="color:var(--gris);margin-bottom:4px">Vacío = cualquiera. Si cargás personas, el resto ve un cartel rojo de no autorizado. Mantenimiento siempre puede.</div>'+selPersonasHTML('eaut', e.autorizados||[]))+
+    '<label for="eobs">Observaciones</label><textarea id="eobs">'+esc(e.observaciones)+'</textarea>'+
     '<div class="acciones" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"><button class="prim" onclick="guardarEquipo('+nuevo+')">Guardar</button>'+
     (nuevo?'':(e.estado==='Inhabilitado'?'<button class="ok" onclick="habilitarBien(\''+esc(e.codigo).replace(/'/g,"\\'")+'\')">Habilitar</button>':(e.estado!=='Baja'?'<button class="sec" style="color:var(--rojo);border-color:var(--rojo)" onclick="inhabilitarBien(\''+esc(e.codigo).replace(/'/g,"\\'")+'\')">Inhabilitar</button>':'')))+
     (nuevo?'':'<button class="sec" onclick="etiquetaQR(\''+esc(e.codigo).replace(/'/g,"\\'")+'\')">Imprimir QR</button><button class="sec" onclick="cerrarModal();$(\'app\').classList.remove(\'ancho\');nuevaOT(\''+esc(e.codigo).replace(/'/g,"\\'")+'\')">Nueva OT</button>')+
     '<button class="sec" onclick="cerrarModal()">Cancelar</button></div>');
+  if ($('eaut')) selPintar('eaut');
 }
 function inhabilitarBien(cod){
   var hasta = new Date(); hasta.setMonth(hasta.getMonth()+1);
@@ -1586,6 +1622,7 @@ function habilitarBien(cod){ llamar('adminHabilitar', S.token, cod).then(functio
 function guardarEquipo(nuevo){
   var e = { codigo:$('ecod').value.trim(), nombre:$('enom').value, tipo:$('etip').value, estado:$('eest').value, marca:$('emar').value, dominio:$('edom').value,
     anio:$('eani').value, sector:$('esec').value, criticidad:$('ecri').value, unidad:$('euni').value, checklist:$('ecl').value, observaciones:$('eobs').value };
+  if ($('eaut')) e.autorizados = (_selp['eaut']||[]).slice();
   llamar('adminGuardarEquipo', S.token, e, nuevo).then(function(t){ aviso(t); cerrarModal(); T.eq=null; tBienes(); });
 }
 function etiquetaQR(cod){
