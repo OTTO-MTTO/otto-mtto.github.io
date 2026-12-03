@@ -105,6 +105,10 @@
   .noaut .tit{font-size:21px;font-weight:800;margin-top:8px;text-transform:uppercase;letter-spacing:.5px}
   .noaut .bien{font-size:17px;font-weight:700;margin-top:10px}
   .noaut .quien{margin-top:8px;font-size:15px}
+  .noaut-bot{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .noaut-bot button{border:0;border-radius:10px;padding:12px;font-weight:800;font-size:15px;cursor:pointer}
+  .noaut-si{background:#fff;color:#C62828}
+  .noaut-no{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.6)!important}
   .noaut .que{margin-top:12px;background:rgba(255,255,255,.15);border-radius:10px;padding:8px;font-weight:600}
   .visorbanda{background:#E8F1FB;color:#10324E;border:1px solid #B9D3EE;border-radius:10px;padding:10px 12px;font-weight:600;margin:8px 0 10px}
   body.visor #modal .acciones .prim, body.visor #modal .barra .prim, body.visor #modal button.chico, body.visor #tb .barra button.prim{display:none}
@@ -308,7 +312,7 @@ function llamar(fn){
 function manejarError(e, mal){
         var t = (e && e.message) || String(e);
         if (t.indexOf('SESION_VENCIDA') >= 0){ if (llaveRecordada()){ aviso('La sesión se renovó. Repetí lo último que hiciste.','err'); cerrarSesion(true); } else { aviso('La sesión venció. Ingresá de nuevo.','err'); cerrarSesion(); } }
-        else if (t.indexOf('NO_AUTORIZADO:') >= 0 && $('clcuerpo')){ var m = /NO_AUTORIZADO:\s*No estás autorizado a manejar (.*?)\. Está asignado a: (.*?)\. /.exec(t); cartelNoAutorizado(m?m[1]:'', m?m[2].split(', '):[]); }
+        else if (t.indexOf('NO_AUTORIZADO:') >= 0 && $('clcuerpo')){ var m = /NO_AUTORIZADO:\s*No estás autorizado a manejar (.*?)\. Está asignado a: (.*?)\. /.exec(t); cartelNoAutorizado(m?m[1]:'', m?m[2].split(', '):[], S.cl&&S.cl.codigo); }
         else aviso(t.replace(/^Error:\s*/,'').replace('NO_AUTORIZADO: ',''),'err');
         mal(e);
 }
@@ -377,6 +381,11 @@ function refrescarIni(d){
 }
 /* Al abrir el sistema: si esta PC tiene un usuario recordado, entra directo. */
 function arrancar(){
+  if (S.visorKey){
+    llamar('ingresarVisor', S.visorKey, true).then(function(s){ var ini = s.ini; delete s.ini; S.token = s.token; S.usuario = s; inicio(ini); })
+      .catch(function(){ pantallaIngreso(); });
+    return;
+  }
   var llave = llaveRecordada();
   if (!llave){ pantallaIngreso(); return; }
   var g = leerLS('cds_ses'), ini = leerLS('cds_ini');
@@ -421,6 +430,7 @@ function listado(){
   var staff = STAFF.indexOf(S.usuario.rol) >= 0;
   $('app').classList.remove('ancho');
   var html = '<div id="inicioLista" style="display:grid;gap:10px">';
+  if (S.usuario.rol === 'Visor' && S.usuario.id === 'VISOR'){ tablero(T.tab || 'resumen'); return; }
   if (S.usuario.rol === 'Visor'){
     $('app').innerHTML = '<div class="visorbanda">👁 Usuario de consulta: podés ver el tablero, las órdenes, la planificación y el plan preventivo. No podés cargar ni cambiar nada.</div>'+
       html+'<button class="ok" onclick="tablero(\'resumen\')">📊 Tablero general</button></div>';
@@ -905,7 +915,7 @@ function guardarTareaUI(cerrar){
 /* ---------- Checklist de equipo ---------- */
 var TIPOS_CL = { arranque:['Checklist de arranque','MANT - Arranque'], mediodia:['Checklist de medio día','MANT - Medio día'] };
 function nuevoChecklist(codigo, tipo){
-  S.clTipo = tipo || '';
+  S.clTipo = tipo || ''; S.clNoAut = '';
   var conCl = S.equipos.filter(function(e){ return tipo ? !esInmueble(e) : e.checklist; });
   if (tipo==='mediodia' && (S.medioDia||[]).length){
     var plan = {}; S.medioDia.forEach(function(x){ plan[x.codigo]=x; });
@@ -928,26 +938,29 @@ function autorizadoJS(e){
   if (!l.length || STAFF.indexOf(S.usuario.rol) >= 0) return true;
   return l.some(function(x){ return normN(x) === normN(S.usuario.nombre); });
 }
-function cartelNoAutorizado(bien, lista){
+function cartelNoAutorizado(bien, lista, codigo){
   $('clcab').innerHTML = ''; $('clcuerpo').innerHTML = '<div class="noaut"><div class="ico">⛔</div><div class="tit">No estás autorizado a manejar este vehículo / bien</div>'+
     '<div class="bien">'+esc(bien)+'</div>'+(lista&&lista.length?'<div class="quien">Está asignado a: <b>'+esc(lista.join(', '))+'</b></div>':'')+
-    '<div class="que">No lo uses. Avisá a tu supervisor o a Mantenimiento.</div></div>';
+    '<div class="que">¿Querés seguir igual? Si seguís, el checklist queda registrado como NO AUTORIZADO y se avisa a Mantenimiento.</div>'+
+    (codigo?'<div class="noaut-bot"><button class="noaut-si" onclick="seguirNoAut(\''+esc(codigo).replace(/'/g,"\\'")+'\')">Sí, seguir igual</button><button class="noaut-no" onclick="listado()">No, volver</button></div>':'')+'</div>';
   if (navigator.vibrate) try { navigator.vibrate([200,100,200]); } catch(e){}
 }
+function seguirNoAut(codigo){ S.clNoAut = codigo; cargarChecklist(codigo); }
 function cargarChecklist(codigo){
   $('clcab').innerHTML=''; $('clcuerpo').innerHTML='';
   if (!codigo) return;
   var eqL = (S.equipos||[]).filter(function(x){ return x.codigo===codigo; })[0];
-  if (eqL && !autorizadoJS(eqL)){ cartelNoAutorizado(eqL.codigo+' · '+eqL.nombre, eqL.autorizados); return; }
+  if (eqL && !autorizadoJS(eqL) && S.clNoAut !== codigo){ cartelNoAutorizado(eqL.codigo+' · '+eqL.nombre, eqL.autorizados, codigo); return; }
   var plN = S.clTipo ? TIPOS_CL[S.clTipo][1] : (eqL && eqL.checklist);
   var local = eqL && S.plantillas && S.plantillas[plN];
   (local ? Promise.resolve({ codigo:eqL.codigo, nombre:eqL.nombre, unidad:eqL.unidad, estado:eqL.estado, ultimaLectura:eqL.lectura, plantilla:plN,
       items: local.map(function(it){ return { grupo:it.grupo, item:it.item, critico:it.critico }; }) })
     : llamar('plantillaChecklist', S.token, codigo, S.clTipo)).then(function(p){
+    if (p.noAutorizado && S.clNoAut !== codigo){ cartelNoAutorizado(p.codigo+' · '+p.nombre, p.autorizados, codigo); return; }
     S.cl = p;
     p.items.forEach(function(it){ it.respuesta=''; it.comentario=''; });
     var conLectura = p.unidad==='Km' || p.unidad==='Horas';
-    $('clcab').innerHTML =
+    $('clcab').innerHTML = (S.clNoAut===codigo ? '<div class="alerta" style="background:#C62828;color:#fff">⛔ No estás autorizado para este equipo. El checklist queda registrado como NO AUTORIZADO y se avisa a Mantenimiento.</div>' : '')+
       (p.estado==='Fuera de servicio' ? '<div class="alerta">Este equipo figura FUERA DE SERVICIO. No lo uses hasta que Mantenimiento lo libere.</div>' : '')+
       '<div class="dato" style="margin-top:10px;color:var(--gris)">Formulario: '+esc(p.plantilla)+' · '+p.items.length+' controles</div>'+
       (conLectura ? '<label for="cllec">Lectura actual ('+(p.unidad==='Km'?'km':'horas')+')'+(S.clTipo?' (opcional)':'')+'</label><input id="cllec" inputmode="decimal" placeholder="'+(p.ultimaLectura?'Última cargada: '+esc(p.ultimaLectura):'')+'">' : '');
@@ -989,7 +1002,7 @@ function enviarChecklist(){
   for (var i=0;i<p.items.length;i++){ if (p.items[i].respuesta==='NO' && !String(p.items[i].comentario).trim()){ aviso('Contá qué encontraste en: '+p.items[i].item,'err'); $('cm'+i).focus(); return; } }
   if (!S.clTipo && $('cllec') && !$('cllec').value.trim()){ aviso('Cargá la lectura del equipo.','err'); $('cllec').focus(); window.scrollTo(0,0); return; }
   leerFoto('clfoto').then(function(foto){
-    var d = { codigo:p.codigo, tipo:S.clTipo||'', lectura:$('cllec')?$('cllec').value:'', observaciones:$('clobs').value, foto:foto,
+    var d = { codigo:p.codigo, seguirNoAut: S.clNoAut===p.codigo, tipo:S.clTipo||'', lectura:$('cllec')?$('cllec').value:'', observaciones:$('clobs').value, foto:foto,
       respuestas:p.items.map(function(it){ return {grupo:it.grupo, item:it.item, respuesta:it.respuesta, comentario:it.comentario}; }) };
     return llamar('guardarChecklist', S.token, d);
   }).then(function(r){
@@ -1049,8 +1062,9 @@ function tablero(tab){
   $('app').classList.add('ancho');
   document.body.classList.toggle('visor', S.usuario && S.usuario.rol === 'Visor');
   var tabs = [['resumen','Resumen'],['agenda','📅 Planificación'],['ot','Órdenes de trabajo'],['pedidos','Pedidos'],['plan','Plan preventivo'],['bienes','Bienes e inmuebles'],['checklist','Checklists'],['consumos','Combustible y consumos'],['avisos','Avisos por mail']];
+  if (S.usuario.rol === 'Visor') tabs = tabs.filter(function(t){ return t[0] !== 'avisos'; });
   $('app').innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:6px 0">Tablero general</h2>'+
-    '<button class="sec chico" onclick="salirTablero()">← Volver a la app</button></div>'+(S.usuario.rol==='Visor'?'<div class="visorbanda">👁 Modo consulta: podés ver todo, pero no cargar ni cambiar nada.</div>':'')+
+    (S.usuario.id==='VISOR'?'':'<button class="sec chico" onclick="salirTablero()">← Volver a la app</button>')+'</div>'+(S.usuario.rol==='Visor'?'<div class="visorbanda">👁 Modo consulta: podés ver todo, pero no cargar ni cambiar nada.</div>':'')+
     '<div class="tabs">'+tabs.map(function(t){ return '<button class="'+(t[0]===T.tab?'act':'')+'" onclick="tablero(\''+t[0]+'\')">'+t[1]+'</button>'; }).join('')+'</div><div id="tb"></div>';
   ({ resumen:tResumen, agenda:tAgenda, ot:tOT, pedidos:tPedidos, plan:tPlan, bienes:tBienes, checklist:tItems, consumos:tConsumos, avisos:tAvisos })[T.tab]();
 }
@@ -1260,6 +1274,10 @@ function tResumen(){
     $('tb').innerHTML =
       '<div class="barra"><div><label for="tmes">Mes</label><input id="tmes" type="month" value="'+esc(T.mes)+'" onchange="T.mes=this.value;tResumen()"></div>'+
       '<button class="sec chico" onclick="tResumen()">Actualizar</button><span class="dato" style="color:var(--gris)">Actualizado '+esc(d.actualizado)+'</span></div>'+
+      ((d.noAutorizados||[]).length ? '<div class="panel" style="border:2px solid #C62828;background:#FDECEA;margin-bottom:12px"><h4 style="color:#C62828">⛔ Checklists cargados por personas NO autorizadas ('+d.noAutorizados.length+')</h4>'+
+        '<table class="tabla"><tr><th>Checklist</th><th>Fecha</th><th>Quién lo cargó</th><th>Equipo</th><th>Asignado a</th><th>Resultado</th><th></th></tr>'+d.noAutorizados.map(function(x){
+          return '<tr><td>'+esc(x.numero)+'</td><td>'+esc(x.fecha)+'</td><td><b>'+esc(x.operador)+'</b></td><td>'+esc(x.codigo)+' · '+esc(x.equipo)+'</td><td>'+esc(x.autorizados)+'</td><td>'+esc(x.resultado)+'</td>'+
+            '<td>'+(S.usuario.rol==='Administrador'?'<button class="sec chico" onclick="vistoNoAut(\''+esc(x.numero)+'\')">Revisado</button>':'')+'</td></tr>'; }).join('')+'</table></div>' : '')+
       '<div class="kpis">'+kp(k.abiertas,'OT abiertas (hoy)',0,'abiertas')+kp(k.enCurso,'OT en curso (hoy)',0,'encurso')+kp(k.detenidos,'Equipos detenidos (hoy)',k.detenidos>0,'detenidos')+
       kp(k.checklistsHoy+' / '+k.equiposConChecklist,'Checklists de operarios hoy',0,'checklists')+
       kp(d.mant.cArr.hechos+' / '+d.mant.cArr.total,'Checklists de arranque hoy',d.mant.cArr.pendientes>0&&new Date().getHours()>=10,'mant')+
@@ -1284,6 +1302,7 @@ function tResumen(){
 }
 
 /* ---------- Indicadores clickeables: abren la lista filtrada ---------- */
+function vistoNoAut(n){ llamar('adminVistoNoAut', S.token, n).then(function(t){ aviso(t); tResumen(); }).catch(function(){}); }
 function irKPI(k){
   var m = T.mes || ahora().slice(0,7), ult = new Date(Number(m.slice(0,4)), Number(m.slice(5,7)), 0).getDate();
   var d1 = m+'-01', d2 = m+'-'+(ult<10?'0':'')+ult, hoy = ahora().slice(0,10);
@@ -1402,7 +1421,7 @@ function mostrarNovedades(r){
   r.cierres.forEach(function(c){ box._items.unshift('<div style="padding:6px 0;border-bottom:1px solid #e5e7eb;cursor:pointer" onclick="verOT(\''+esc(c.numero)+'\')"><b>🔒 '+esc(c.numero)+'</b> · '+esc(c.codigo)+' · cerrada por '+esc(c.cerro)+
     ' · <span style="color:#B54708;font-weight:700">a controlar</span><div class="dato" style="margin:2px 0 0">'+esc(c.trabajo)+'</div></div>'); });
   r.checklists.forEach(function(c){ var col = c.resultado==='No habilitado'?'#B42318':(/observ/i.test(c.resultado)?'#B54708':'#067647');
-    box._items.unshift('<div style="padding:6px 0;border-bottom:1px solid #e5e7eb"><b>✓ '+esc(c.codigo)+'</b> · <span style="color:'+col+';font-weight:700">'+esc(c.resultado)+'</span>'+(c.ot?' · '+esc(c.ot):'')+'<div class="dato" style="margin:2px 0 0">'+esc(c.operador)+' · '+hora+'</div></div>'); });
+    box._items.unshift('<div style="padding:6px 0;border-bottom:1px solid #e5e7eb"><b>✓ '+esc(c.codigo)+'</b> · <span style="color:'+col+';font-weight:700">'+esc(c.resultado)+'</span>'+(c.noAut?' · <span style="color:#fff;background:#C62828;border-radius:6px;padding:1px 6px;font-weight:700">NO AUTORIZADO</span>':'')+(c.ot?' · '+esc(c.ot):'')+'<div class="dato" style="margin:2px 0 0">'+esc(c.operador)+' · '+hora+'</div></div>'); });
   box._items = box._items.slice(0,15);
   box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="color:#046AB3">🔔 Novedades</b>'+
     '<button class="sec chico" onclick="this.closest(\'#novedades\').remove()">Cerrar</button></div>'+box._items.join('')+
@@ -2124,13 +2143,26 @@ function tConsumos(){
 }
 
 /* ---------- Tablero: Avisos por mail ---------- */
+function linkVisor(nuevo){
+  if (nuevo && linkVisor.ok !== 1){ linkVisor.ok = 1; aviso('El link anterior deja de funcionar. Tocá otra vez para confirmar.'); setTimeout(function(){ linkVisor.ok = 0; }, 6000); return; }
+  linkVisor.ok = 0;
+  llamar('adminVisorLink', S.token, !!nuevo).then(function(r){
+    $('vlink').innerHTML = '<input readonly value="'+esc(r.url)+'" onclick="this.select()" style="width:100%">'+
+      '<div class="barra" style="margin-top:6px"><button class="prim chico" onclick="copiar(\''+esc(r.url)+'\')">Copiar link</button>'+
+      '<a class="sec chico" style="text-decoration:none;display:inline-block;padding:8px 12px" target="_blank" href="https://wa.me/?text='+encodeURIComponent('Te comparto el tablero de Mantenimiento CDS (solo consulta): '+r.url)+'">Mandar por WhatsApp</a>'+
+      '<button class="sec chico" style="color:var(--rojo);border-color:var(--rojo)" onclick="linkVisor(true)">Generar otro (anula este)</button></div>';
+  }).catch(function(){});
+}
+function copiar(t){ try { navigator.clipboard.writeText(t).then(function(){ aviso('Link copiado.'); }); } catch(e){ aviso('Copialo a mano desde el recuadro.'); } }
 function tAvisos(){
   llamar('adminAvisos', S.token).then(function(d){
     T.av = d;
     var p = d.params, v = function(k){ return p[k] ? p[k].valor : ''; };
     var sino = function(k){ return '<select id="pa_'+k+'">'+opcionesDe(['Sí','No'], v(k)||'Sí')+'</select>'; };
     var fila = function(k, ctrl){ return '<tr><td style="min-width:240px">'+ctrl+'</td><td class="dato" style="color:var(--gris)">'+esc(p[k]?p[k].desc:'')+'</td></tr>'; };
-    $('tb').innerHTML = '<div class="paneles" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)">'+
+    $('tb').innerHTML = '<div class="panel" style="margin-bottom:12px"><h4>👁 Link de consulta para personas externas</h4><div class="dato" style="color:var(--gris);margin-bottom:6px">Quien abra este link entra directo al Tablero general en modo consulta, sin usuario ni clave: ve todo y no puede cambiar nada. Si lo compartiste de más, generá otro y el anterior deja de funcionar.</div>'+
+      '<div id="vlink"><button class="sec chico" onclick="linkVisor(false)">Mostrar link</button></div></div>'+
+      '<div class="paneles" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)">'+
       '<div class="panel"><h4>Qué se manda y cuándo</h4>'+
       '<div class="dato" style="margin-bottom:8px"><b>Preventivo:</b> una semana antes de cada service llega el aviso de los mantenimientos que vienen; el día del vencimiento el sistema abre la OT con el kit y avisa a los Administradores para que la asignen. Todos los días a la hora elegida llega además un mail con: <b>services vencidos y próximos</b>, <b>OT preventivas sin asignar</b>, <b>equipos detenidos</b> y <b>checklists faltantes</b> del día laboral anterior. Los lunes suma el resumen semanal de combustible, neumáticos y consumibles, y el día 1 el mensual. Cuando un checklist deja un equipo fuera de servicio, llega un aviso en el momento.</div>'+
       '<table class="tabla">'+
@@ -2280,7 +2312,7 @@ function leerFoto(id){
 }
 
 // Si se entra escaneando el QR del equipo (?eq=CODIGO), después de ingresar abre su checklist
-try { google.script.url.getLocation(function(l){ var p = (l && l.parameter) || {}; if (p.eq) S.qr = p.eq; if (p.ot) S.qrOT = p.ot; }); } catch(e){}
+try { google.script.url.getLocation(function(l){ var p = (l && l.parameter) || {}; if (p.eq) S.qr = p.eq; if (p.ot) S.qrOT = p.ot; if (p.visor) S.visorKey = p.visor; }); } catch(e){}
 arrancar();
 </script>
 <script>if ('serviceWorker' in navigator) { window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); }); }</script>
